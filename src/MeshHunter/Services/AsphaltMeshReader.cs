@@ -74,6 +74,9 @@ public static class AsphaltMeshReader
             var y = BinaryPrimitives.ReadInt16LittleEndian(data[(vertexOffset + 2)..]);
             var z = BinaryPrimitives.ReadInt16LittleEndian(data[(vertexOffset + 4)..]);
             mesh.Vertices.Add((x, y, z));
+            mesh.TextureCoordinates.Add((
+                data[textureOffset + index * 2] / 255.0,
+                data[textureOffset + index * 2 + 1] / 255.0));
         }
 
         var totalIndexCount = 0;

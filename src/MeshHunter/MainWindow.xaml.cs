@@ -6,6 +6,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using MeshHunter.Models;
 using MeshHunter.Services;
@@ -107,6 +108,9 @@ public partial class MainWindow : Window
             ClearPxcModels();
             DetailsText.Clear();
             MeshVisual.Content = null;
+            TextureVisual.Source = null;
+            TextureVisual.Visibility = Visibility.Collapsed;
+            MeshViewport.Visibility = Visibility.Visible;
             ActivityText.Text = "No assets selected.";
             return;
         }
@@ -128,10 +132,32 @@ public partial class MainWindow : Window
         if (meshes.Length == 0)
         {
             MeshVisual.Content = null;
-            ActivityText.Text = "Selection contains no previewable meshes.";
+            MeshViewport.Visibility = Visibility.Collapsed;
+            if (selection.FirstOrDefault(asset => asset.Kind == AssetKind.Texture) is { } texture)
+            {
+                try
+                {
+                    ShowTexture(texture);
+                    ActivityText.Text = $"Previewing texture: {texture.Name}";
+                }
+                catch (Exception ex)
+                {
+                    TextureVisual.Source = null;
+                    ActivityText.Text = $"Could not preview texture: {ex.Message}";
+                }
+            }
+            else
+            {
+                TextureVisual.Source = null;
+                TextureVisual.Visibility = Visibility.Collapsed;
+                ActivityText.Text = "Selection contains no previewable meshes or textures.";
+            }
             return;
         }
 
+        TextureVisual.Source = null;
+        TextureVisual.Visibility = Visibility.Collapsed;
+        MeshViewport.Visibility = Visibility.Visible;
         try
         {
             var asset = meshes[0];
@@ -258,6 +284,9 @@ public partial class MainWindow : Window
 
     private void ShowMesh(ObjMesh mesh)
     {
+        TextureVisual.Source = null;
+        TextureVisual.Visibility = Visibility.Collapsed;
+        MeshViewport.Visibility = Visibility.Visible;
         var geometry = new MeshGeometry3D();
         foreach (var (x, y, z) in mesh.Vertices) geometry.Positions.Add(new Point3D(x, y, z));
         for (var i = 0; i + 2 < mesh.Triangles.Count; i += 3)
@@ -277,6 +306,40 @@ public partial class MainWindow : Window
         _orbitYaw = 0.7;
         _orbitPitch = 0.45;
         UpdateCamera();
+    }
+
+    private void ShowTexture(AssetEntry asset)
+    {
+        var path = asset.PreviewPath ?? asset.Path;
+        BitmapSource bitmap;
+        if (Path.GetExtension(path).Equals(".tga", StringComparison.OrdinalIgnoreCase))
+        {
+            var decoded = TgaTextureReader.Read(path);
+            bitmap = BitmapSource.Create(
+                decoded.Width,
+                decoded.Height,
+                96,
+                96,
+                PixelFormats.Bgra32,
+                null,
+                decoded.BgraPixels,
+                decoded.Width * 4);
+        }
+        else
+        {
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
+            image.UriSource = new Uri(Path.GetFullPath(path));
+            image.EndInit();
+            bitmap = image;
+        }
+
+        bitmap.Freeze();
+        TextureVisual.Source = bitmap;
+        TextureVisual.Visibility = Visibility.Visible;
+        MeshViewport.Visibility = Visibility.Collapsed;
     }
 
     private void UpdateCamera()

@@ -17,5 +17,7 @@ public sealed record AssetEntry(
     string Status,
     string Description)
 {
+    public string? PreviewPath { get; init; }
+
     public override string ToString() => $"[{Kind}] {Name} — {Status}";
 }

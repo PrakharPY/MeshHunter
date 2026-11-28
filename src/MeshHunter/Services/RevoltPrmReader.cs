@@ -51,8 +51,7 @@ public static class RevoltPrmReader
         if (requiredLength > stream.Length)
             throw new InvalidDataException("Re-Volt PRM is truncated.");
 
-        var mesh = new ObjMesh();
-        var faces = new List<int[]>(polygonCount);
+        var faceRecords = new List<(int[] Vertices, (double U, double V)[] TextureCoordinates)>(polygonCount);
         for (var polygonIndex = 0; polygonIndex < polygonCount; polygonIndex++)
         {
             var type = reader.ReadUInt16();
@@ -70,12 +69,26 @@ public static class RevoltPrmReader
                 }
             }
 
-            stream.Seek(PolygonRecordSize - 12, SeekOrigin.Current);
+            for (var i = 0; i < 4; i++)
+                _ = reader.ReadUInt32();
+            var textureCoordinates = new (double U, double V)[count];
+            for (var i = 0; i < 4; i++)
+            {
+                var u = reader.ReadSingle();
+                var v = reader.ReadSingle();
+                if (i < count)
+                {
+                    if (!float.IsFinite(u) || !float.IsFinite(v))
+                        throw new InvalidDataException("Re-Volt PRM contains a non-finite texture coordinate.");
+                    textureCoordinates[i] = (u, v);
+                }
+            }
             if (intermediate)
                 stream.Seek(IntermediatePolygonExtraSize, SeekOrigin.Current);
-            faces.Add(indices);
+            faceRecords.Add((indices, textureCoordinates));
         }
 
+        var sourceVertices = new List<(double X, double Y, double Z)>(vertexCount);
         for (var vertexIndex = 0; vertexIndex < vertexCount; vertexIndex++)
         {
             var x = reader.ReadSingle();
@@ -84,18 +97,46 @@ public static class RevoltPrmReader
             if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z))
                 throw new InvalidDataException("Re-Volt PRM contains a non-finite vertex position.");
 
-            mesh.Vertices.Add((x, y, z));
+            sourceVertices.Add((x, y, z));
             stream.Seek(VertexRecordSize - 12, SeekOrigin.Current);
         }
 
-        foreach (var face in faces)
+        var mesh = new ObjMesh();
+        var mappedVertices = new Dictionary<(int Vertex, float U, float V), int>();
+        var referencedVertices = new HashSet<int>();
+        foreach (var (face, textureCoordinates) in faceRecords)
         {
+            var faceIndices = new int[face.Length];
+            for (var corner = 0; corner < face.Length; corner++)
+            {
+                var sourceIndex = face[corner];
+                var uv = textureCoordinates[corner];
+                var key = (sourceIndex, (float)uv.U, (float)uv.V);
+                if (!mappedVertices.TryGetValue(key, out var mappedIndex))
+                {
+                    mappedIndex = mesh.Vertices.Count;
+                    mappedVertices.Add(key, mappedIndex);
+                    mesh.Vertices.Add(sourceVertices[sourceIndex]);
+                    mesh.TextureCoordinates.Add(uv);
+                }
+                faceIndices[corner] = mappedIndex;
+                referencedVertices.Add(sourceIndex);
+            }
+
             for (var i = 1; i + 1 < face.Length; i++)
             {
-                mesh.Triangles.Add(face[0]);
-                mesh.Triangles.Add(face[i]);
-                mesh.Triangles.Add(face[i + 1]);
+                mesh.Triangles.Add(faceIndices[0]);
+                mesh.Triangles.Add(faceIndices[i]);
+                mesh.Triangles.Add(faceIndices[i + 1]);
             }
+        }
+
+        for (var vertexIndex = 0; vertexIndex < sourceVertices.Count; vertexIndex++)
+        {
+            if (referencedVertices.Contains(vertexIndex))
+                continue;
+            mesh.Vertices.Add(sourceVertices[vertexIndex]);
+            mesh.TextureCoordinates.Add(null);
         }
 
         return mesh;

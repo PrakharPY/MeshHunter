@@ -8,6 +8,8 @@ public static class MeshFormatReader
     {
         switch (Path.GetExtension(path).ToLowerInvariant())
         {
+            case ".m3g":
+                return NfsNoLimitsM3gReader.Read(path);
             case ".prm":
                 return RevoltPrmReader.Read(path);
             case ".i-p":

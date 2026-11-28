@@ -99,6 +99,60 @@ public sealed class SampleAttachmentTests
         Assert.DoesNotContain(results, asset => asset.Kind is AssetKind.Mesh or AssetKind.Texture or AssetKind.Archive);
     }
 
+    [SampleFact("MESHHUNTER_ASPHALT_7_BDAE")]
+    public void IdentifiesTheSuppliedAsphalt7BdaeVersionAsUnsupported()
+    {
+        using var workspace = new TemporaryDirectory();
+        var results = new AssetAnalyzer().Analyze(
+            [Environment.GetEnvironmentVariable("MESHHUNTER_ASPHALT_7_BDAE")!],
+            workspace.Path);
+
+        Assert.Contains(results, asset => asset.Kind == AssetKind.Archive && asset.Format == "Asphalt 7 BDAE package");
+        var scene = Assert.Single(results, asset => asset.Kind == AssetKind.Other && asset.Format == "Asphalt 7 BDAE scene (BRES)");
+        Assert.Contains("v851", scene.Description);
+        Assert.DoesNotContain(results, asset => asset.Kind == AssetKind.Mesh);
+    }
+
+    [SampleFact("MESHHUNTER_NFS_NL_M3G", "MESHHUNTER_NFS_NL_WHEEL_M3G", "MESHHUNTER_NFS_NL_BIN", "MESHHUNTER_NFS_NL_SBA")]
+    public void IdentifiesNfsNoLimitsModelCompanionAndTextureSamples()
+    {
+        using var workspace = new TemporaryDirectory();
+        var analyzer = new AssetAnalyzer();
+        var m3gPath = Environment.GetEnvironmentVariable("MESHHUNTER_NFS_NL_M3G")!;
+        var wheelPath = Environment.GetEnvironmentVariable("MESHHUNTER_NFS_NL_WHEEL_M3G")!;
+        _ = NfsNoLimitsM3gReader.Read(m3gPath);
+        _ = NfsNoLimitsM3gReader.Read(wheelPath);
+        var m3g = analyzer.Analyze([m3gPath], workspace.Path);
+        var wheel = analyzer.Analyze([wheelPath], workspace.Path);
+        var bin = analyzer.Analyze([Environment.GetEnvironmentVariable("MESHHUNTER_NFS_NL_BIN")!], workspace.Path);
+        var sba = analyzer.Analyze([Environment.GetEnvironmentVariable("MESHHUNTER_NFS_NL_SBA")!], workspace.Path);
+
+        var carModel = Assert.Single(m3g, asset => asset.Kind == AssetKind.Mesh && asset.Format == "NFS No Limits M3G");
+        var wheelModel = Assert.Single(wheel, asset => asset.Kind == AssetKind.Mesh && asset.Format == "NFS No Limits M3G");
+        foreach (var model in new[] { carModel, wheelModel })
+        {
+            var mesh = MeshFormatReader.Read(model.Path);
+            Assert.NotEmpty(mesh.Vertices);
+            Assert.NotEmpty(mesh.Triangles);
+            Assert.Equal(mesh.Vertices.Count, mesh.TextureCoordinates.Count);
+            Assert.True(mesh.Vertices.Count > 3);
+            Assert.True(mesh.Triangles.Count > 3);
+            Assert.All(mesh.TextureCoordinates, coordinate =>
+            {
+                Assert.NotNull(coordinate);
+                Assert.True(double.IsFinite(coordinate.Value.U));
+                Assert.True(double.IsFinite(coordinate.Value.V));
+            });
+            Assert.All(mesh.Triangles, index => Assert.InRange(index, 0, mesh.Vertices.Count - 1));
+            _output.WriteLine($"{model.Name}: {mesh.Vertices.Count} vertices, {mesh.Triangles.Count / 3} triangles, UV {mesh.TextureCoordinates.Count}.");
+        }
+        Assert.Contains(bin, asset => asset.Kind == AssetKind.Other && asset.Format == "NFS No Limits BIN (FORM/MSTR)");
+        var texture = Assert.Single(sba, asset => asset.Kind == AssetKind.Texture && asset.Format == "NFS No Limits SBA");
+        Assert.Contains("9 structurally validated", texture.Description);
+        Assert.NotNull(texture.PreviewPath);
+        Assert.True(File.Exists(texture.PreviewPath));
+    }
+
     private static IReadOnlyList<AssetEntry> Analyze(string inputPath)
     {
         var workspace = Directory.CreateTempSubdirectory();
@@ -133,6 +187,16 @@ public sealed class SampleFactAttribute : FactAttribute
 
     public SampleFactAttribute(string firstEnvironmentVariable, string secondEnvironmentVariable)
         : this([firstEnvironmentVariable, secondEnvironmentVariable])
+    {
+    }
+
+    public SampleFactAttribute(string firstEnvironmentVariable, string secondEnvironmentVariable, string thirdEnvironmentVariable)
+        : this([firstEnvironmentVariable, secondEnvironmentVariable, thirdEnvironmentVariable])
+    {
+    }
+
+    public SampleFactAttribute(string firstEnvironmentVariable, string secondEnvironmentVariable, string thirdEnvironmentVariable, string fourthEnvironmentVariable)
+        : this([firstEnvironmentVariable, secondEnvironmentVariable, thirdEnvironmentVariable, fourthEnvironmentVariable])
     {
     }
 

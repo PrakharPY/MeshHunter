@@ -44,7 +44,16 @@ public sealed class AssetAnalyzer
         progress?.Invoke($"Analyzing format: {Path.GetFileName(fullPath)}");
         if ((extension.Equals(".zip", StringComparison.OrdinalIgnoreCase) || HasSignature(fullPath, 0x50, 0x4B, 0x03, 0x04)) && depth < 3)
         {
-            results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Archive, "ZIP", "Archive found", "Standard ZIP archive. Its contents are extracted and scanned."));
+            var isBdaeBundle = extension.Equals(".bdae", StringComparison.OrdinalIgnoreCase);
+            results.Add(new(
+                Path.GetFileName(fullPath),
+                fullPath,
+                AssetKind.Archive,
+                isBdaeBundle ? "Asphalt 7 BDAE package" : "ZIP",
+                "Archive found",
+                isBdaeBundle
+                    ? "ZIP-compatible BDAE package found. Its BRES scene is extracted; this sample's version 851 metadata does not match the published version 779 layout, so geometry is not decoded."
+                    : "Standard ZIP archive. Its contents are extracted and scanned."));
             var extractRoot = Path.Combine(workspace, Guid.NewGuid().ToString("N"));
             progress?.Invoke($"Extracting ZIP archive: {Path.GetFileName(fullPath)}");
             ExtractZip(fullPath, extractRoot, results, workspace, visited, depth + 1, progress);
@@ -134,6 +143,81 @@ public sealed class AssetAnalyzer
                 "Preview/export supported",
                 "Polarbit PXC version 19 scene model detected. Select it to choose a model, preview it, or export it."));
         }
+        else if (extension.Equals(".bdae", StringComparison.OrdinalIgnoreCase) &&
+                 HasSignature(fullPath, 0x42, 0x52, 0x45, 0x53))
+        {
+            results.Add(new(
+                Path.GetFileName(fullPath),
+                fullPath,
+                AssetKind.Other,
+                "Asphalt 7 BDAE scene (BRES)",
+                "Detected; mesh decoder unavailable",
+                "The supplied v851 BRES scene has 32-bit file offsets and metadata tables that do not match the published v779 parser's 64-bit-offset record layout; mesh, index, and material record boundaries could not be validated."));
+        }
+        else if (extension.Equals(".m3g", StringComparison.OrdinalIgnoreCase) &&
+                 NfsNoLimitsM3gReader.TryRead(fullPath, out _))
+        {
+            results.Add(new(
+                Path.GetFileName(fullPath),
+                fullPath,
+                AssetKind.Mesh,
+                "NFS No Limits M3G",
+                "Preview/export supported",
+                "Compressed IM3M3G scene with validated vertex arrays, vertex buffers, triangle strips, and UV coordinates detected. Select it to preview or export."));
+        }
+        else if (extension.Equals(".m3g", StringComparison.OrdinalIgnoreCase) &&
+                 NfsNoLimitsM3gReader.IsValidContainer(fullPath))
+        {
+            results.Add(new(
+                Path.GetFileName(fullPath),
+                fullPath,
+                AssetKind.Other,
+                "NFS No Limits compressed M3G",
+                "Detected; mesh decoder unavailable",
+                "Validated the length-prefixed gzip wrapper and M3G scene signature, but its object records did not form a supported mesh graph."));
+        }
+        else if (extension.Equals(".sba", StringComparison.OrdinalIgnoreCase) &&
+                 HasSignature(fullPath, 0x53, 0x42, 0x49, 0x4E))
+        {
+            var embeddedRoot = Path.Combine(workspace, Guid.NewGuid().ToString("N"));
+            if (EmbeddedImageExtractor.TryExtract(fullPath, embeddedRoot, out var imageCount))
+            {
+                var previewPath = Directory.EnumerateFiles(embeddedRoot)
+                    .OrderByDescending(path => new FileInfo(path).Length)
+                    .First();
+                results.Add(new AssetEntry(
+                    Path.GetFileName(fullPath),
+                    fullPath,
+                    AssetKind.Texture,
+                    "NFS No Limits SBA",
+                    "Texture preview/export supported",
+                    $"SBIN v3 texture container with {imageCount} structurally validated embedded PNG images. The largest embedded image is shown on selection; texture export preserves the original SBA file.")
+                {
+                    PreviewPath = previewPath
+                });
+            }
+            else
+            {
+                results.Add(new(
+                    Path.GetFileName(fullPath),
+                    fullPath,
+                    AssetKind.Other,
+                    "NFS No Limits SBA",
+                    "Detected; image payload unsupported",
+                    "SBIN texture container recognized, but no set of at least two structurally validated embedded PNG/JPEG images was found."));
+            }
+        }
+        else if (extension.Equals(".bin", StringComparison.OrdinalIgnoreCase) &&
+                 IsNfsNoLimitsBin(fullPath))
+        {
+            results.Add(new(
+                Path.GetFileName(fullPath),
+                fullPath,
+                AssetKind.Other,
+                "NFS No Limits BIN (FORM/MSTR)",
+                "Metadata detected; not a mesh",
+                "The supplied companion is a FORM/MSTR resource containing ROOT, RLC0, and STRT animation/event data (including LIGHTS, PURSUIT, CHASE, and ROADBLOCK); it contains no mesh geometry and is not required to read the self-contained compressed M3G scene."));
+        }
         else if (extension.Equals(".obj", StringComparison.OrdinalIgnoreCase))
         {
             if (AsphaltMeshReader.TryRead(fullPath, out _))
@@ -150,11 +234,13 @@ public sealed class AssetAnalyzer
         }
         else if (TextureExtensions.Contains(extension))
         {
-            results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Texture, extension.TrimStart('.').ToUpperInvariant(), "Texture found", "Texture file detected. Texture preview is not included in this milestone."));
+            results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Texture, extension.TrimStart('.').ToUpperInvariant(), "Texture found", extension.Equals(".tga", StringComparison.OrdinalIgnoreCase)
+                ? "TGA texture detected. Standard uncompressed and RLE true-color or grayscale images can be previewed; original-file export is preserved."
+                : "Texture file detected. Select it to preview when the image format is supported by WPF."));
         }
         else if (DetectTextureFormat(fullPath) is { } detectedTextureFormat)
         {
-            results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Texture, detectedTextureFormat, "Texture found", "Texture file detected by its binary signature. Texture preview is not included in this milestone."));
+            results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Texture, detectedTextureFormat, "Texture found", "Texture file detected by its binary signature. Select it to preview when the image format is supported by WPF."));
         }
         else if (UnsupportedMeshExtensions.Contains(extension))
         {
@@ -262,6 +348,19 @@ public sealed class AssetAnalyzer
         if (stream.Length < signature.Length) return false;
         Span<byte> actual = stackalloc byte[signature.Length];
         return ReadPrefix(stream, actual) == actual.Length && actual.SequenceEqual(signature);
+    }
+
+    private static bool IsNfsNoLimitsBin(string path)
+    {
+        using var stream = File.OpenRead(path);
+        Span<byte> header = stackalloc byte[12];
+        if (ReadPrefix(stream, header) != header.Length ||
+            !header[..4].SequenceEqual("FORM"u8) ||
+            !header[8..].SequenceEqual("MSTR"u8))
+            return false;
+
+        var declaredLength = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header[4..]);
+        return declaredLength == stream.Length - 8;
     }
 
     private static bool HasZlibHeader(string path)

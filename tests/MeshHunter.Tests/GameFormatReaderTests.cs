@@ -10,6 +10,20 @@ namespace MeshHunter.Tests;
 public sealed class GameFormatReaderTests
 {
     [Fact]
+    public void ReadsRevoltPrmPolygonTextureCoordinatesAndSplitsUvSeams()
+    {
+        using var temp = new TemporaryDirectory();
+        var path = Path.Combine(temp.Path, "uv-seam.prm");
+        File.WriteAllBytes(path, CreateRevoltPrm());
+        var mesh = RevoltPrmReader.Read(path);
+
+        Assert.Equal(5, mesh.Vertices.Count);
+        Assert.Equal(new[] { 0, 1, 2, 3, 2, 4 }, mesh.Triangles);
+        Assert.Equal(new (double U, double V)[] { (0, 0), (1, 0), (1, 1), (0.25, 0.25), (0, 1) },
+            mesh.TextureCoordinates.Select(value => value!.Value));
+    }
+
+    [Fact]
     public void ReadsPiffMeshesWithByteAndWordIndices()
     {
         var mesh = PiffMeshReader.Read(CreatePiff());
@@ -38,6 +52,8 @@ public sealed class GameFormatReaderTests
 
         Assert.Equal(3, mesh.Vertices.Count);
         Assert.Equal((1d, 0d, 0d), mesh.Vertices[1]);
+        Assert.Equal(new (double U, double V)[] { (0, 0), (1, 0), (0, 1) },
+            mesh.TextureCoordinates.Select(value => value!.Value));
         Assert.Equal(new[] { 0, 1, 2 }, mesh.Triangles);
     }
 
@@ -73,6 +89,8 @@ public sealed class GameFormatReaderTests
 
         Assert.Equal(4, mesh.Vertices.Count);
         Assert.Equal((100d, 0d, 0d), mesh.Vertices[1]);
+        Assert.Equal(new (double U, double V)[] { (0, 0), (1, 0), (0, 1), (1, 1) },
+            mesh.TextureCoordinates.Select(value => value!.Value));
         Assert.Equal(new[] { 0, 1, 2, 0, 2, 3 }, mesh.Triangles);
     }
 
@@ -227,6 +245,7 @@ public sealed class GameFormatReaderTests
                 vertexWriter.Write(vertex.Y);
                 vertexWriter.Write(vertex.Z);
             }
+
         }
 
         WriteChunk(writer, "MESH", vertices.ToArray());
@@ -237,6 +256,48 @@ public sealed class GameFormatReaderTests
         var result = stream.ToArray();
         BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4), checked((uint)(result.Length - 8)));
         return result;
+    }
+
+    private static byte[] CreateRevoltPrm()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
+        writer.Write((ushort)2);
+        writer.Write((ushort)4);
+        WritePrmPolygon(writer, [0, 1, 2, 0], [(0f, 0f), (1f, 0f), (1f, 1f), (0f, 0f)]);
+        WritePrmPolygon(writer, [0, 2, 3, 0], [(0.25f, 0.25f), (1f, 1f), (0f, 1f), (0f, 0f)]);
+        foreach (var vertex in new[]
+        {
+            (X: 0f, Y: 0f, Z: 0f),
+            (X: 1f, Y: 0f, Z: 0f),
+            (X: 1f, Y: 1f, Z: 0f),
+            (X: 0f, Y: 1f, Z: 0f)
+        })
+        {
+            writer.Write(vertex.X);
+            writer.Write(vertex.Y);
+            writer.Write(vertex.Z);
+            writer.Write(new byte[12]);
+        }
+        return stream.ToArray();
+    }
+
+    private static void WritePrmPolygon(
+        BinaryWriter writer,
+        ushort[] vertexIndices,
+        (float U, float V)[] textureCoordinates)
+    {
+        writer.Write((ushort)0);
+        writer.Write((ushort)0);
+        foreach (var index in vertexIndices)
+            writer.Write(index);
+        for (var index = 0; index < 4; index++)
+            writer.Write(uint.MaxValue);
+        foreach (var (u, v) in textureCoordinates)
+        {
+            writer.Write(u);
+            writer.Write(v);
+        }
     }
 
     private static byte[] CreateRagingThunderPxc(bool invalidIndex = false, int modelCount = 1)
@@ -256,15 +317,16 @@ public sealed class GameFormatReaderTests
             meshWriter.Write(0u);
             foreach (var vertex in new[]
             {
-                (X: 0, Y: 0, Z: 0),
-                (X: 65536, Y: 0, Z: 0),
-                (X: 0, Y: 65536, Z: 0)
+                (X: 0, Y: 0, Z: 0, U: 0, V: 0),
+                (X: 65536, Y: 0, Z: 0, U: 65536, V: 0),
+                (X: 0, Y: 65536, Z: 0, U: 0, V: 65536)
             })
             {
                 meshWriter.Write(vertex.X);
                 meshWriter.Write(vertex.Y);
                 meshWriter.Write(vertex.Z);
-                meshWriter.Write(new byte[8]);
+                meshWriter.Write(vertex.U);
+                meshWriter.Write(vertex.V);
             }
 
             meshWriter.Write(4u);
@@ -352,7 +414,7 @@ public sealed class GameFormatReaderTests
             writer.Write(vertex.Z);
         }
 
-        writer.Write(new byte[8]);
+        writer.Write(new byte[] { 0, 0, 255, 0, 0, 255, 255, 255 });
         writer.Write((byte)1);
         for (var index = 0; index < 4; index++)
         {

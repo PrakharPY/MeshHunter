@@ -45,10 +45,19 @@ public static class RagingThunderPxcMeshReader
     {
         var models = ReadModels(data);
         var combined = new ObjMesh();
+        var hasTextureCoordinates = models.Any(model => model.Mesh.TextureCoordinates.Count > 0);
         foreach (var model in models)
         {
             var vertexOffset = combined.Vertices.Count;
             combined.Vertices.AddRange(model.Mesh.Vertices);
+            if (hasTextureCoordinates)
+            {
+                if (model.Mesh.TextureCoordinates.Count == 0)
+                    combined.TextureCoordinates.AddRange(
+                        Enumerable.Repeat<(double U, double V)?>(null, model.Mesh.Vertices.Count));
+                else
+                    combined.TextureCoordinates.AddRange(model.Mesh.TextureCoordinates);
+            }
             combined.Triangles.AddRange(model.Mesh.Triangles.Select(index => index + vertexOffset));
         }
         return combined;
@@ -292,6 +301,9 @@ public static class RagingThunderPxcMeshReader
                         matrix[0] * x + matrix[1] * y + matrix[2] * z + translation[0],
                         matrix[3] * x + matrix[4] * y + matrix[5] * z + translation[1],
                         matrix[6] * x + matrix[7] * y + matrix[8] * z + translation[2]));
+                    mesh.TextureCoordinates.Add((
+                        ReadFixed(offset + 12),
+                        ReadFixed(offset + 16)));
                 }
 
                 foreach (var range in source.Ranges)

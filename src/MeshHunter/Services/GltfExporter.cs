@@ -24,10 +24,14 @@ public sealed class GltfExporter : IModelExporter
             ExportGltf(mesh, destinationPath);
     }
 
-    private static (byte[] Binary, float[] Min, float[] Max, int IndexOffset, int IndexLength) BuildBinary(ObjMesh mesh)
+    private static (byte[] Binary, float[] Min, float[] Max, int? TextureOffset, int IndexOffset, int IndexLength) BuildBinary(ObjMesh mesh)
     {
         if (mesh.Vertices.Count == 0 || mesh.Triangles.Count == 0)
             throw new InvalidDataException("Cannot export an empty mesh.");
+        if (mesh.TextureCoordinates.Count != 0 && mesh.TextureCoordinates.Count != mesh.Vertices.Count)
+            throw new InvalidDataException("Mesh texture coordinates must be empty or match the vertex count.");
+        if (mesh.TextureCoordinates.Any(coordinate => coordinate is null))
+            throw new InvalidDataException("glTF cannot represent missing per-vertex texture coordinates.");
 
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
@@ -44,41 +48,65 @@ public sealed class GltfExporter : IModelExporter
             }
         }
 
-        var indexOffset = checked((int)stream.Position);
+        int? textureOffset = null;
+        if (mesh.TextureCoordinates.Count > 0)
+        {
+            textureOffset = checked((int)stream.Position);
+            foreach (var coordinate in mesh.TextureCoordinates)
+            {
+                var (u, v) = coordinate!.Value;
+                if (!double.IsFinite(u) || !double.IsFinite(v))
+                    throw new InvalidDataException("Mesh contains a non-finite texture coordinate.");
+                writer.Write((float)u);
+                writer.Write((float)v);
+            }
+        }
+
         while (stream.Position % 4 != 0) writer.Write((byte)0);
-        indexOffset = checked((int)stream.Position);
+        var indexOffset = checked((int)stream.Position);
         foreach (var index in mesh.Triangles)
         {
             if (index < 0 || index >= mesh.Vertices.Count) throw new InvalidDataException("Mesh contains an invalid triangle index.");
             writer.Write((uint)index);
         }
         writer.Flush();
-        return (stream.ToArray(), min, max, indexOffset, checked(mesh.Triangles.Count * sizeof(uint)));
+        return (stream.ToArray(), min, max, textureOffset, indexOffset, checked(mesh.Triangles.Count * sizeof(uint)));
     }
 
-    private static object CreateDocument(int vertexCount, int indexCount, int indexOffset, int binaryLength, float[] min, float[] max, string? bufferUri)
+    private static object CreateDocument(int vertexCount, int indexCount, int indexOffset, int binaryLength, float[] min, float[] max, int? textureOffset, string? bufferUri)
     {
         object buffer = bufferUri is null
             ? new { byteLength = binaryLength }
             : new { byteLength = binaryLength, uri = bufferUri };
+        var attributes = new Dictionary<string, int> { ["POSITION"] = 0 };
+        var bufferViews = new List<object>
+        {
+            new { buffer = 0, byteOffset = 0, byteLength = vertexCount * 3 * sizeof(float), target = ArrayBufferTarget }
+        };
+        var accessors = new List<object>
+        {
+            new { bufferView = 0, byteOffset = 0, componentType = FloatComponentType, count = vertexCount, type = "VEC3", min, max }
+        };
+        var indexAccessor = 1;
+        if (textureOffset is { } uvOffset)
+        {
+            attributes["TEXCOORD_0"] = 1;
+            bufferViews.Add(new { buffer = 0, byteOffset = uvOffset, byteLength = vertexCount * 2 * sizeof(float), target = ArrayBufferTarget });
+            accessors.Add(new { bufferView = 1, byteOffset = 0, componentType = FloatComponentType, count = vertexCount, type = "VEC2" });
+            indexAccessor = 2;
+        }
+        bufferViews.Add(new { buffer = 0, byteOffset = indexOffset, byteLength = indexCount * sizeof(uint), target = ElementArrayBufferTarget });
+        accessors.Add(new { bufferView = indexAccessor, byteOffset = 0, componentType = UnsignedIntComponentType, count = indexCount, type = "SCALAR" });
         return new
         {
             asset = new { version = "2.0", generator = "MeshHunter" },
             scene = 0,
             scenes = new[] { new { nodes = new[] { 0 } } },
             nodes = new[] { new { mesh = 0 } },
-            meshes = new[] { new { primitives = new[] { new { attributes = new Dictionary<string, int> { ["POSITION"] = 0 }, indices = 1, mode = 4 } } } },
+            meshes = new[] { new { primitives = new[] { new { attributes, indices = indexAccessor, mode = 4 } } } },
             buffers = new[] { buffer },
-            bufferViews = new[]
-            {
-                new { buffer = 0, byteOffset = 0, byteLength = vertexCount * 3 * sizeof(float), target = ArrayBufferTarget },
-                new { buffer = 0, byteOffset = indexOffset, byteLength = indexCount * sizeof(uint), target = ElementArrayBufferTarget }
-            },
-            accessors = new object[]
-            {
-                new { bufferView = 0, byteOffset = 0, componentType = FloatComponentType, count = vertexCount, type = "VEC3", min, max },
-                new { bufferView = 1, byteOffset = 0, componentType = UnsignedIntComponentType, count = indexCount, type = "SCALAR" }
-            }
+            bufferViews,
+            accessors
         };
     }
 
@@ -86,7 +114,7 @@ public sealed class GltfExporter : IModelExporter
     {
         var data = BuildBinary(mesh);
         var binPath = Path.ChangeExtension(destinationPath, ".bin");
-        var document = CreateDocument(mesh.Vertices.Count, mesh.Triangles.Count, data.IndexOffset, data.Binary.Length, data.Min, data.Max, Path.GetFileName(binPath));
+        var document = CreateDocument(mesh.Vertices.Count, mesh.Triangles.Count, data.IndexOffset, data.Binary.Length, data.Min, data.Max, data.TextureOffset, Path.GetFileName(binPath));
         File.WriteAllBytes(binPath, data.Binary);
         File.WriteAllText(destinationPath, JsonSerializer.Serialize(document, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }), new UTF8Encoding(false));
     }
@@ -95,7 +123,7 @@ public sealed class GltfExporter : IModelExporter
     {
         var data = BuildBinary(mesh);
         var json = JsonSerializer.SerializeToUtf8Bytes(
-            CreateDocument(mesh.Vertices.Count, mesh.Triangles.Count, data.IndexOffset, data.Binary.Length, data.Min, data.Max, null),
+            CreateDocument(mesh.Vertices.Count, mesh.Triangles.Count, data.IndexOffset, data.Binary.Length, data.Min, data.Max, data.TextureOffset, null),
             new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
         var jsonLength = (json.Length + 3) & ~3;
         var binLength = (data.Binary.Length + 3) & ~3;
