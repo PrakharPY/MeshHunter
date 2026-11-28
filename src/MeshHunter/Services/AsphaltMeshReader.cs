@@ -97,6 +97,7 @@ public static class AsphaltMeshReader
             totalIndexCount += indexCount;
 
             var indicesOffset = position - indexCount * sizeof(ushort);
+            var firstIndex = mesh.Triangles.Count;
             for (var index = 0; index < indexCount; index++)
             {
                 var vertexIndex = BinaryPrimitives.ReadUInt16LittleEndian(
@@ -105,11 +106,23 @@ public static class AsphaltMeshReader
                     throw new InvalidDataException("Asphalt binary OBJ references a vertex outside the mesh.");
                 mesh.Triangles.Add(vertexIndex);
             }
+            if (indexCount > 0)
+            {
+                var name = $"Asphalt_Material_{materialIndex + 1}";
+                mesh.Materials.Add(new MeshMaterial(name));
+                mesh.Groups.Add(new MeshGroup(
+                    "Asphalt Model",
+                    $"Material_{materialIndex + 1}",
+                    name,
+                    firstIndex,
+                    indexCount));
+            }
         }
 
         if (totalIndexCount == 0 || data.Length - position != LightAndTireDataSize)
             throw new InvalidDataException("Asphalt binary OBJ has invalid trailing model data.");
 
+        mesh.EnsureDefaultGroupAndMaterial("Asphalt Model");
         return mesh;
     }
 

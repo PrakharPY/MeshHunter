@@ -135,6 +135,8 @@ public sealed class SampleAttachmentTests
             Assert.NotEmpty(mesh.Vertices);
             Assert.NotEmpty(mesh.Triangles);
             Assert.Equal(mesh.Vertices.Count, mesh.TextureCoordinates.Count);
+            Assert.Equal(ReferenceEquals(model, carModel) ? 242 : 13, mesh.Groups.Count);
+            Assert.Equal(ReferenceEquals(model, carModel) ? 17 : 3, mesh.Materials.Count);
             Assert.True(mesh.Vertices.Count > 3);
             Assert.True(mesh.Triangles.Count > 3);
             Assert.All(mesh.TextureCoordinates, coordinate =>
@@ -144,8 +146,22 @@ public sealed class SampleAttachmentTests
                 Assert.True(double.IsFinite(coordinate.Value.V));
             });
             Assert.All(mesh.Triangles, index => Assert.InRange(index, 0, mesh.Vertices.Count - 1));
-            _output.WriteLine($"{model.Name}: {mesh.Vertices.Count} vertices, {mesh.Triangles.Count / 3} triangles, UV {mesh.TextureCoordinates.Count}.");
+            Assert.All(mesh.Groups, group =>
+            {
+                Assert.False(string.IsNullOrWhiteSpace(group.ObjectName));
+                Assert.False(string.IsNullOrWhiteSpace(group.Name));
+                Assert.Contains(mesh.Materials, material => material.Name == group.MaterialName);
+            });
+            Assert.Contains(mesh.Materials, material => material.Name != MeshMaterial.DefaultName);
+            Assert.Contains(mesh.Materials, material => !string.IsNullOrWhiteSpace(material.BaseColorTexture));
+            _output.WriteLine($"{model.Name}: {mesh.Vertices.Count} vertices, {mesh.Triangles.Count / 3} triangles, {mesh.Groups.Count} groups, {mesh.Materials.Count} materials, UV {mesh.TextureCoordinates.Count}.");
         }
+        var badgingMaterial = Assert.Single(
+            MeshFormatReader.Read(carModel.Path).Materials,
+            material => material.Name == "badging_opaque");
+        Assert.Equal(
+            "../../../textures/cars/cop_ford_explorer/texture_cop_ford_explorer_badging_alpha.m3g",
+            badgingMaterial.BaseColorTexture);
         Assert.Contains(bin, asset => asset.Kind == AssetKind.Other && asset.Format == "NFS No Limits BIN (FORM/MSTR)");
         var texture = Assert.Single(sba, asset => asset.Kind == AssetKind.Texture && asset.Format == "NFS No Limits SBA");
         Assert.Contains("9 structurally validated", texture.Description);

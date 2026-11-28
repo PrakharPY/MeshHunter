@@ -162,10 +162,11 @@ public partial class MainWindow : Window
         {
             var asset = meshes[0];
             ActivityText.Text = $"Loading mesh preview: {asset.Name}";
-            ShowMesh(GetSelectedMesh(asset));
+            var mesh = GetSelectedMesh(asset);
+            ShowMesh(mesh);
             ActivityText.Text = selection.Length == 1
-                ? $"Loaded mesh: {asset.Name}"
-                : $"Loaded preview of {asset.Name}; {meshes.Length} mesh(es) selected.";
+                ? $"Loaded mesh: {asset.Name} ({mesh.GetEffectiveGroups().Count} groups)"
+                : $"Loaded preview of {asset.Name}; {mesh.GetEffectiveGroups().Count} groups, {meshes.Length} mesh(es) selected.";
         }
         catch (Exception ex)
         {
@@ -287,25 +288,65 @@ public partial class MainWindow : Window
         TextureVisual.Source = null;
         TextureVisual.Visibility = Visibility.Collapsed;
         MeshViewport.Visibility = Visibility.Visible;
-        var geometry = new MeshGeometry3D();
-        foreach (var (x, y, z) in mesh.Vertices) geometry.Positions.Add(new Point3D(x, y, z));
-        for (var i = 0; i + 2 < mesh.Triangles.Count; i += 3)
+        var modelGroup = new Model3DGroup();
+        foreach (var group in mesh.GetEffectiveGroups())
         {
-            geometry.TriangleIndices.Add(mesh.Triangles[i]);
-            geometry.TriangleIndices.Add(mesh.Triangles[i + 1]);
-            geometry.TriangleIndices.Add(mesh.Triangles[i + 2]);
-        }
-        geometry.Freeze();
-        var material = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(90, 160, 225)));
-        MeshVisual.Content = new GeometryModel3D(geometry, material) { BackMaterial = material };
+            if (group.FirstIndex < 0 ||
+                group.IndexCount <= 0 ||
+                group.IndexCount % 3 != 0 ||
+                (long)group.FirstIndex + group.IndexCount > mesh.Triangles.Count)
+            {
+                throw new InvalidDataException("Mesh group index range is outside its triangle array.");
+            }
 
-        var bounds = geometry.Bounds;
+            var geometry = new MeshGeometry3D();
+            var vertexMap = new Dictionary<int, int>();
+            for (var i = group.FirstIndex; i < group.FirstIndex + group.IndexCount; i++)
+            {
+                var vertex = mesh.Triangles[i];
+                if (vertex < 0 || vertex >= mesh.Vertices.Count)
+                    throw new InvalidDataException("Mesh contains an invalid triangle index.");
+                if (!vertexMap.TryGetValue(vertex, out var mapped))
+                {
+                    mapped = geometry.Positions.Count;
+                    vertexMap.Add(vertex, mapped);
+                    var (x, y, z) = mesh.Vertices[vertex];
+                    geometry.Positions.Add(new Point3D(x, y, z));
+                }
+                geometry.TriangleIndices.Add(mapped);
+            }
+            geometry.Freeze();
+
+            var color = mesh.GetMaterial(group.MaterialName).BaseColorFactor;
+            var brush = new SolidColorBrush(Color.FromArgb(
+                ToColorByte(color.A),
+                ToColorByte(color.R),
+                ToColorByte(color.G),
+                ToColorByte(color.B)));
+            brush.Freeze();
+            var material = new DiffuseMaterial(brush);
+            material.Freeze();
+            modelGroup.Children.Add(new GeometryModel3D(geometry, material) { BackMaterial = material });
+        }
+        if (modelGroup.Children.Count == 0)
+            throw new InvalidDataException("Mesh contains no renderable groups.");
+        modelGroup.Freeze();
+        MeshVisual.Content = modelGroup;
+
+        var bounds = modelGroup.Bounds;
         _modelCenter = new Point3D(bounds.X + bounds.SizeX / 2, bounds.Y + bounds.SizeY / 2, bounds.Z + bounds.SizeZ / 2);
         var radius = Math.Sqrt(bounds.SizeX * bounds.SizeX + bounds.SizeY * bounds.SizeY + bounds.SizeZ * bounds.SizeZ) / 2;
         _cameraDistance = Math.Max(radius * 2.8, 1);
         _orbitYaw = 0.7;
         _orbitPitch = 0.45;
         UpdateCamera();
+    }
+
+    private static byte ToColorByte(double component)
+    {
+        if (!double.IsFinite(component))
+            throw new InvalidDataException("Mesh material contains a non-finite color component.");
+        return (byte)Math.Round(Math.Clamp(component, 0, 1) * byte.MaxValue);
     }
 
     private void ShowTexture(AssetEntry asset)
@@ -533,18 +574,24 @@ public partial class MainWindow : Window
     private static string GetUniqueMeshFileName(string name, string extension, string directory, HashSet<string> usedNames)
     {
         var baseName = GetSafeFileBaseName(name);
-        var requiresBuffer = extension.Equals(".gltf", StringComparison.OrdinalIgnoreCase);
+        var sidecarExtension = extension.ToLowerInvariant() switch
+        {
+            ".gltf" => ".bin",
+            ".obj" => ".mtl",
+            _ => null
+        };
         for (var suffix = 1; ; suffix++)
         {
             var candidate = suffix == 1 ? baseName + extension : $"{baseName} ({suffix}){extension}";
-            var bufferName = requiresBuffer ? Path.ChangeExtension(candidate, ".bin") : null;
+            var sidecarName = sidecarExtension is null ? null : Path.ChangeExtension(candidate, sidecarExtension);
             if (usedNames.Contains(candidate) || File.Exists(Path.Combine(directory, candidate)) ||
-                bufferName is not null && (usedNames.Contains(bufferName) || File.Exists(Path.Combine(directory, bufferName))))
+                sidecarName is not null &&
+                (usedNames.Contains(sidecarName) || File.Exists(Path.Combine(directory, sidecarName))))
                 continue;
 
             usedNames.Add(candidate);
-            if (bufferName is not null)
-                usedNames.Add(bufferName);
+            if (sidecarName is not null)
+                usedNames.Add(sidecarName);
             return candidate;
         }
     }

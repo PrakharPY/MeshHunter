@@ -21,6 +21,8 @@ public sealed class GameFormatReaderTests
         Assert.Equal(new[] { 0, 1, 2, 3, 2, 4 }, mesh.Triangles);
         Assert.Equal(new (double U, double V)[] { (0, 0), (1, 0), (1, 1), (0.25, 0.25), (0, 1) },
             mesh.TextureCoordinates.Select(value => value!.Value));
+        Assert.Equal("Re-Volt PRM", Assert.Single(mesh.Groups).Name);
+        Assert.Equal(MeshMaterial.DefaultName, Assert.Single(mesh.Materials).Name);
     }
 
     [Fact]
@@ -31,6 +33,8 @@ public sealed class GameFormatReaderTests
         Assert.Equal(4, mesh.Vertices.Count);
         Assert.Equal((1d, 0d, 0d), mesh.Vertices[1]);
         Assert.Equal(new[] { 0, 1, 2, 0, 2, 3 }, mesh.Triangles);
+        Assert.Equal("PIFF Mesh", Assert.Single(mesh.Groups).Name);
+        Assert.Equal(MeshMaterial.DefaultName, Assert.Single(mesh.Materials).Name);
     }
 
     [Fact]
@@ -55,6 +59,12 @@ public sealed class GameFormatReaderTests
         Assert.Equal(new (double U, double V)[] { (0, 0), (1, 0), (0, 1) },
             mesh.TextureCoordinates.Select(value => value!.Value));
         Assert.Equal(new[] { 0, 1, 2 }, mesh.Triangles);
+        var group = Assert.Single(mesh.Groups);
+        Assert.Equal("model-1", group.ObjectName);
+        Assert.Equal("model-1_Range_1", group.Name);
+        Assert.Equal("body_texture.png", group.MaterialName);
+        Assert.Equal("body_texture.png", Assert.Single(mesh.Materials).Name);
+        Assert.Equal("body_texture.png", mesh.Materials[0].BaseColorTexture);
     }
 
     [Fact]
@@ -67,6 +77,8 @@ public sealed class GameFormatReaderTests
         {
             Assert.Equal(3, model.Mesh.Vertices.Count);
             Assert.Equal(new[] { 0, 1, 2 }, model.Mesh.Triangles);
+            Assert.Equal(model.Name, Assert.Single(model.Mesh.Groups).ObjectName);
+            Assert.Single(model.Mesh.Materials);
         });
     }
 
@@ -92,6 +104,9 @@ public sealed class GameFormatReaderTests
         Assert.Equal(new (double U, double V)[] { (0, 0), (1, 0), (0, 1), (1, 1) },
             mesh.TextureCoordinates.Select(value => value!.Value));
         Assert.Equal(new[] { 0, 1, 2, 0, 2, 3 }, mesh.Triangles);
+        Assert.Equal(2, mesh.Groups.Count);
+        Assert.Equal(2, mesh.Materials.Count);
+        Assert.Equal(new[] { "Material_1", "Material_2" }, mesh.Groups.Select(group => group.Name));
     }
 
     [Fact]
@@ -336,7 +351,7 @@ public sealed class GameFormatReaderTests
             meshWriter.Write((ushort)1);
             meshWriter.Write(invalidIndex ? (ushort)3 : (ushort)2);
             meshWriter.Write(1u);
-            WriteChunk(meshWriter, "NONE", []);
+            WriteChunk(meshWriter, "TEXT", CreateTextureRecord("body_texture.png"));
             meshWriter.Write(new byte[48]);
             meshWriter.Write(1u);
             meshWriter.Write((ushort)0);
@@ -385,6 +400,15 @@ public sealed class GameFormatReaderTests
         writer.Write(checked((ushort)(bytes.Length + 1)));
         writer.Write(bytes);
         writer.Write((byte)0);
+    }
+
+    private static byte[] CreateTextureRecord(string name)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
+        writer.Write(0u);
+        WriteString(writer, name);
+        return stream.ToArray();
     }
 
     private static void WritePlacement(BinaryWriter writer)

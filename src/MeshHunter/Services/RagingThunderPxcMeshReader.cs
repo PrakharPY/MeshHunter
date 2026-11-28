@@ -45,21 +45,8 @@ public static class RagingThunderPxcMeshReader
     {
         var models = ReadModels(data);
         var combined = new ObjMesh();
-        var hasTextureCoordinates = models.Any(model => model.Mesh.TextureCoordinates.Count > 0);
         foreach (var model in models)
-        {
-            var vertexOffset = combined.Vertices.Count;
-            combined.Vertices.AddRange(model.Mesh.Vertices);
-            if (hasTextureCoordinates)
-            {
-                if (model.Mesh.TextureCoordinates.Count == 0)
-                    combined.TextureCoordinates.AddRange(
-                        Enumerable.Repeat<(double U, double V)?>(null, model.Mesh.Vertices.Count));
-                else
-                    combined.TextureCoordinates.AddRange(model.Mesh.TextureCoordinates);
-            }
-            combined.Triangles.AddRange(model.Mesh.Triangles.Select(index => index + vertexOffset));
-        }
+            combined.Append(model.Mesh, model.Name);
         return combined;
     }
 
@@ -209,11 +196,14 @@ public static class RagingThunderPxcMeshReader
 
             var materialCount = ReadCount(position, end, ushort.MaxValue, "material");
             position = Advance(position, 4, end);
+            var materials = new List<string>(materialCount);
             for (var index = 0; index < materialCount; index++)
             {
                 var texture = ReadChunk(position, end);
+                var materialName = $"Material_{index + 1}";
                 if (texture.Tag == "TEXT")
-                    _ = ReadString(Advance(texture.Data, 4, texture.End), texture.End);
+                    materialName = ReadString(Advance(texture.Data, 4, texture.End), texture.End).Text;
+                materials.Add(materialName);
                 position = Advance(texture.End, 48, end);
             }
 
@@ -237,7 +227,7 @@ public static class RagingThunderPxcMeshReader
                 ranges.Add(new(material, first, count));
             }
 
-            return new(vertexOffset, vertexCount, stride, indexOffset, ranges);
+            return new(vertexOffset, vertexCount, stride, indexOffset, ranges, materials);
         }
 
         private void ApplyWorldTransforms()
@@ -306,13 +296,27 @@ public static class RagingThunderPxcMeshReader
                         ReadFixed(offset + 16)));
                 }
 
-                foreach (var range in source.Ranges)
+                for (var rangeIndex = 0; rangeIndex < source.Ranges.Count; rangeIndex++)
                 {
+                    var range = source.Ranges[rangeIndex];
+                    var firstIndex = mesh.Triangles.Count;
                     for (var index = range.First; index < range.First + range.Count; index++)
                     {
                         var vertex = ReadUInt16(source.IndexOffset + index * sizeof(ushort), _data.Length);
                         mesh.Triangles.Add(vertexBase + vertex);
                     }
+
+                    var materialName = source.Materials[range.Material];
+                    mesh.Materials.Add(new MeshMaterial(materialName)
+                    {
+                        BaseColorTexture = materialName
+                    });
+                    mesh.Groups.Add(new MeshGroup(
+                        sceneObject.Name,
+                        $"{sceneObject.Name}_Range_{rangeIndex + 1}",
+                        materialName,
+                        firstIndex,
+                        mesh.Triangles.Count - firstIndex));
                 }
                 if (mesh.Vertices.Count > 0 && mesh.Triangles.Count > 0)
                     models.Add(new(
@@ -396,7 +400,8 @@ public static class RagingThunderPxcMeshReader
             int VertexCount,
             int Stride,
             int IndexOffset,
-            List<DrawRange> Ranges);
+            List<DrawRange> Ranges,
+            List<string> Materials);
 
         private readonly record struct DrawRange(int Material, int First, int Count);
     }

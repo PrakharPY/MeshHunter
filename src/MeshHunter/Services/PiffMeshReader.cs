@@ -138,6 +138,7 @@ public static class PiffMeshReader
         if (mesh.Triangles.Count == 0)
             throw new InvalidDataException("PIFF contains no usable triangles.");
 
+        mesh.EnsureDefaultGroupAndMaterial("PIFF Mesh");
         return mesh;
     }
 

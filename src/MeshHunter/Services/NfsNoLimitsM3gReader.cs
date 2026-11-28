@@ -67,7 +67,7 @@ public static class NfsNoLimitsM3gReader
         var objects = ReadObjects(data);
         var objectTypes = objects.Select((item, index) => (Id: index + 1, item.Type))
             .ToDictionary(item => item.Id, item => item.Type);
-        var worldTransforms = ReadWorldTransforms(objects);
+        var sceneGraph = ReadWorldTransforms(objects);
 
         var arrays = new Dictionary<int, VertexArray>();
         for (var index = 0; index < objects.Count; index++)
@@ -144,7 +144,24 @@ public static class NfsNoLimitsM3gReader
             }
         }
 
-        var parts = new List<ObjMesh>();
+        var externalImages = new Dictionary<int, string>();
+        var appearances = new Dictionary<int, M3gAppearance>();
+        var textureImages = new Dictionary<int, int>();
+        for (var index = 0; index < objects.Count; index++)
+        {
+            var objectId = index + 1;
+            var item = objects[index];
+            if (item.Type == 10 && TryReadExternalImagePath(item.Payload, out var imagePath))
+                externalImages.Add(objectId, imagePath);
+            else if (item.Type == 17 &&
+                     TryReadTextureImageReference(item.Payload, objectTypes, out var imageId))
+                textureImages.Add(objectId, imageId);
+            else if (item.Type == 3 &&
+                     TryReadAppearance(item.Payload, objectTypes, out var appearance))
+                appearances.Add(objectId, appearance);
+        }
+
+        var result = new ObjMesh();
         foreach (var sourceMesh in meshes)
         {
             if (!buffers.TryGetValue(sourceMesh.VertexBuffer, out var buffer) ||
@@ -153,8 +170,8 @@ public static class NfsNoLimitsM3gReader
             if (positions.VertexCount < 3 || positions.ComponentCount < 3)
                 continue;
 
-            var part = new ObjMesh();
-            var transform = worldTransforms.TryGetValue(sourceMesh.ObjectId, out var sourceTransform)
+            var vertexOffset = result.Vertices.Count;
+            var transform = sceneGraph.Transforms.TryGetValue(sourceMesh.ObjectId, out var sourceTransform)
                 ? sourceTransform
                 : IdentityMatrix();
             for (var vertex = 0; vertex < positions.VertexCount; vertex++)
@@ -165,33 +182,54 @@ public static class NfsNoLimitsM3gReader
                 var z = positions.Values[valueOffset + 2] * buffer.PositionScale + buffer.PositionBias[2];
                 if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z))
                     throw new InvalidDataException("M3G position data contains a non-finite value.");
-                part.Vertices.Add(TransformPosition(transform, x, y, z));
+                result.Vertices.Add(TransformPosition(transform, x, y, z));
             }
 
-            if (buffer.TextureCoordinates.Count > 0 &&
-                buffer.TextureCoordinates[0].ArrayId != 0 &&
-                arrays.TryGetValue(buffer.TextureCoordinates[0].ArrayId, out var uvArray) &&
-                uvArray.VertexCount == positions.VertexCount &&
-                uvArray.ComponentCount >= 2)
+            var uvArrayId = 0;
+            if (buffer.TextureCoordinates.Count > 0)
+                uvArrayId = buffer.TextureCoordinates[0].ArrayId;
+            var hasTextureCoordinates = uvArrayId != 0 &&
+                                        arrays.TryGetValue(uvArrayId, out var candidateUvArray) &&
+                                        candidateUvArray.VertexCount == positions.VertexCount &&
+                                        candidateUvArray.ComponentCount >= 2;
+            if (hasTextureCoordinates && result.TextureCoordinates.Count == 0 && vertexOffset > 0)
             {
+                result.TextureCoordinates.AddRange(
+                    Enumerable.Repeat<(double U, double V)?>(null, vertexOffset));
+            }
+            if (buffer.TextureCoordinates.Count > 0 &&
+                hasTextureCoordinates)
+            {
+                var uvArray = arrays[uvArrayId];
                 var uv = buffer.TextureCoordinates[0];
                 for (var vertex = 0; vertex < uvArray.VertexCount; vertex++)
                 {
                     var valueOffset = vertex * uvArray.ComponentCount;
-                    part.TextureCoordinates.Add((
+                    result.TextureCoordinates.Add((
                         uvArray.Values[valueOffset] * uv.Scale + uv.BiasU,
                         uvArray.Values[valueOffset + 1] * uv.Scale + uv.BiasV));
                 }
             }
-
-            foreach (var submeshId in sourceMesh.Submeshes)
+            else if (!hasTextureCoordinates && result.TextureCoordinates.Count > 0)
             {
+                result.TextureCoordinates.AddRange(
+                    Enumerable.Repeat<(double U, double V)?>(null, positions.VertexCount));
+            }
+
+            var objectName = sceneGraph.MeshNames.TryGetValue(sourceMesh.ObjectId, out var meshName)
+                ? meshName
+                : $"Mesh_{sourceMesh.ObjectId}";
+            for (var submeshIndex = 0; submeshIndex < sourceMesh.Submeshes.Count; submeshIndex++)
+            {
+                var submeshId = sourceMesh.Submeshes[submeshIndex];
                 IReadOnlyList<uint>? submeshIndices = null;
+                var appearanceId = 0;
                 if (objectTypes.TryGetValue(submeshId, out var submeshType) && submeshType == SubmeshType)
                 {
-                    if (!TryReadSubmesh(objects[submeshId - 1].Payload, out var indexBufferId) ||
-                        !indexBuffers.TryGetValue(indexBufferId, out submeshIndices))
+                    if (!TryReadSubmesh(objects[submeshId - 1].Payload, out var submesh) ||
+                        !indexBuffers.TryGetValue(submesh.IndexBufferId, out submeshIndices))
                         continue;
+                    appearanceId = submesh.AppearanceId;
                 }
                 else if (strips.TryGetValue(submeshId, out var strip))
                 {
@@ -200,43 +238,57 @@ public static class NfsNoLimitsM3gReader
 
                 if (submeshIndices is null)
                     continue;
+                var firstIndex = result.Triangles.Count;
                 foreach (var triangleIndex in submeshIndices)
                 {
                     if (triangleIndex >= positions.VertexCount)
                         throw new InvalidDataException("M3G triangle references a vertex outside its vertex array.");
-                    part.Triangles.Add(checked((int)triangleIndex));
+                    result.Triangles.Add(checked((int)triangleIndex + vertexOffset));
                 }
-            }
 
-            if (part.Triangles.Count > 0)
-                parts.Add(part);
+                var indexCount = result.Triangles.Count - firstIndex;
+                if (indexCount == 0)
+                    continue;
+
+                var materialName = MeshMaterial.DefaultName;
+                if (appearances.TryGetValue(appearanceId, out var appearance))
+                {
+                    materialName = string.IsNullOrWhiteSpace(appearance.Name)
+                        ? $"Appearance_{appearanceId}"
+                        : appearance.Name;
+                    var textureUri = appearance.TextureId != 0 &&
+                                     textureImages.TryGetValue(appearance.TextureId, out var imageId) &&
+                                     externalImages.TryGetValue(imageId, out var imagePath)
+                        ? imagePath
+                        : null;
+                    var material = new MeshMaterial(materialName)
+                    {
+                        BaseColorFactor = appearance.BaseColor,
+                        BaseColorTexture = textureUri
+                    };
+                    materialName = AddMaterial(result, material);
+                }
+                else if (!result.Materials.Any(material =>
+                             string.Equals(material.Name, materialName, StringComparison.Ordinal)))
+                {
+                    result.Materials.Add(new MeshMaterial(materialName));
+                }
+
+                var groupName = sourceMesh.Submeshes.Count == 1
+                    ? objectName
+                    : $"{objectName}_Submesh_{submeshIndex + 1}";
+                result.Groups.Add(new MeshGroup(objectName, groupName, materialName, firstIndex, indexCount));
+            }
         }
 
-        if (parts.Count == 0)
+        if (result.Triangles.Count == 0)
             throw new InvalidDataException(
                 $"The M3G object graph contains no supported mesh geometry (objects: {objects.Count}, vertex arrays: {arrays.Count}, vertex buffers: {buffers.Count}, triangle strips: {strips.Count}, meshes: {meshes.Count}).");
-
-        var result = new ObjMesh();
-        var hasTextureCoordinates = parts.Any(part => part.TextureCoordinates.Count > 0);
-        foreach (var part in parts)
-        {
-            var vertexOffset = result.Vertices.Count;
-            result.Vertices.AddRange(part.Vertices);
-            if (hasTextureCoordinates)
-            {
-                if (part.TextureCoordinates.Count == 0)
-                    result.TextureCoordinates.AddRange(Enumerable.Repeat<(double U, double V)?>(null, part.Vertices.Count));
-                else
-                    result.TextureCoordinates.AddRange(
-                        part.TextureCoordinates.Select(coordinate => ((double U, double V)?)coordinate));
-            }
-            result.Triangles.AddRange(part.Triangles.Select(index => checked(index + vertexOffset)));
-        }
-
+        result.EnsureDefaultGroupAndMaterial();
         return result;
     }
 
-    private static IReadOnlyDictionary<int, float[]> ReadWorldTransforms(IReadOnlyList<RawObject> objects)
+    private static SceneGraph ReadWorldTransforms(IReadOnlyList<RawObject> objects)
     {
         var nodes = new Dictionary<int, SceneNode>();
         var parents = new Dictionary<int, int>();
@@ -277,29 +329,31 @@ public static class NfsNoLimitsM3gReader
             if (objects[objectId - 1].Type == MeshType)
                 transforms.Add(objectId, GetWorld(objectId, 0));
         }
-        return transforms;
+
+        var meshNames = new Dictionary<int, string>();
+        foreach (var meshId in transforms.Keys)
+        {
+            var parentId = parents.TryGetValue(meshId, out var directParent) ? directParent : 0;
+            var depth = 0;
+            while (parentId != 0 && depth++ <= 256)
+            {
+                if (nodes.TryGetValue(parentId, out var node) && !string.IsNullOrWhiteSpace(node.Name))
+                {
+                    meshNames[meshId] = node.Name;
+                    break;
+                }
+                parentId = parents.TryGetValue(parentId, out var nextParent) ? nextParent : 0;
+            }
+        }
+        return new SceneGraph(transforms, meshNames);
     }
 
     private static bool TryReadGroup(byte[] payload, out SceneNode result)
     {
         result = default!;
         var reader = new Cursor(payload);
-        if (!reader.TryReadUInt32(out _) ||
-            !reader.TryReadUInt32(out var trackCount) ||
-            trackCount > 1024 ||
-            !reader.TrySkip(checked((int)trackCount * sizeof(uint))) ||
-            !reader.TryReadUInt32(out var parameterCount) ||
-            parameterCount > 256)
+        if (!TryReadObjectMetadata(ref reader, out var name, out _))
             return false;
-
-        for (var index = 0; index < parameterCount; index++)
-        {
-            if (!reader.TryReadUInt32(out _) ||
-                !reader.TryReadUInt32(out var size) ||
-                size > int.MaxValue ||
-                !reader.TrySkip((int)size))
-                return false;
-        }
 
         var transform = IdentityMatrix();
         if (!reader.TryReadByte(out var hasTransform) || hasTransform > 1)
@@ -353,8 +407,156 @@ public static class NfsNoLimitsM3gReader
         if (reader.Remaining > 8)
             return false;
 
-        result = new SceneNode(transform, children);
+        result = new SceneNode(transform, children, name);
         return true;
+    }
+
+    private static bool TryReadObjectMetadata(
+        ref Cursor reader,
+        out string? name,
+        out (double R, double G, double B, double A) baseColor)
+    {
+        name = null;
+        baseColor = (1, 1, 1, 1);
+        if (!reader.TryReadUInt32(out _) ||
+            !reader.TryReadUInt32(out var trackCount) ||
+            trackCount > 1024 ||
+            !reader.TrySkip(checked((int)trackCount * sizeof(uint))) ||
+            !reader.TryReadUInt32(out var parameterCount) ||
+            parameterCount > 256)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < parameterCount; index++)
+        {
+            if (!reader.TryReadUInt32(out var parameterId) ||
+                !reader.TryReadUInt32(out var size) ||
+                size > 1024 * 1024 ||
+                !reader.TryReadBytes((int)size, out var value))
+            {
+                return false;
+            }
+
+            if (parameterId == 0 && value.Length > 0)
+            {
+                var text = System.Text.Encoding.UTF8.GetString(value).TrimEnd('\0');
+                if (text.Length > 0 && text.All(character => !char.IsControl(character)))
+                    name = text;
+            }
+            else if (parameterId == 601 && value.Length == 4 * sizeof(float))
+            {
+                var channels = new double[4];
+                for (var channel = 0; channel < channels.Length; channel++)
+                {
+                    var raw = BinaryPrimitives.ReadUInt32LittleEndian(value.AsSpan(channel * sizeof(float)));
+                    var component = BitConverter.UInt32BitsToSingle(raw);
+                    if (!float.IsFinite(component))
+                        return false;
+                    channels[channel] = component;
+                }
+                baseColor = (channels[0], channels[1], channels[2], channels[3]);
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryReadAppearance(
+        byte[] payload,
+        IReadOnlyDictionary<int, byte> objectTypes,
+        out M3gAppearance appearance)
+    {
+        appearance = default!;
+        var reader = new Cursor(payload);
+        if (!TryReadObjectMetadata(ref reader, out var name, out var baseColor))
+        {
+            return false;
+        }
+
+        var textureId = FindReference(payload, reader.Position, objectTypes, expectedType: 17);
+        appearance = new M3gAppearance(name, baseColor, textureId);
+        return true;
+    }
+
+    private static int FindReference(
+        byte[] payload,
+        int start,
+        IReadOnlyDictionary<int, byte> objectTypes,
+        byte expectedType)
+    {
+        var end = Math.Min(payload.Length - sizeof(uint), start + 256);
+        for (var offset = start; offset <= end; offset++)
+        {
+            var candidate = BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(offset));
+            if (candidate <= int.MaxValue &&
+                objectTypes.TryGetValue((int)candidate, out var type) &&
+                type == expectedType)
+            {
+                return (int)candidate;
+            }
+        }
+        return 0;
+    }
+
+    private static bool TryReadTextureImageReference(
+        byte[] payload,
+        IReadOnlyDictionary<int, byte> objectTypes,
+        out int objectId)
+    {
+        objectId = 0;
+        if (payload.Length < 16)
+            return false;
+
+        var candidate = BinaryPrimitives.ReadUInt16LittleEndian(payload.AsSpan(14));
+        if (!objectTypes.TryGetValue(candidate, out var type) || type != 10)
+            return false;
+
+        objectId = candidate;
+        return true;
+    }
+
+    private static bool TryReadExternalImagePath(byte[] payload, out string path)
+    {
+        path = string.Empty;
+        var candidates = new List<string>();
+        var start = -1;
+        for (var index = 0; index <= payload.Length; index++)
+        {
+            var isText = index < payload.Length && payload[index] is >= 0x20 and <= 0x7E;
+            if (isText && start < 0)
+                start = index;
+            else if (!isText && start >= 0)
+            {
+                if (index - start >= 4)
+                    candidates.Add(System.Text.Encoding.ASCII.GetString(payload, start, index - start));
+                start = -1;
+            }
+        }
+
+        var imagePath = candidates.FirstOrDefault(candidate =>
+            candidate.Contains('/') && Path.GetExtension(candidate).Length > 0);
+        if (imagePath is null)
+            return false;
+        path = imagePath.Replace('\\', '/');
+        return true;
+    }
+
+    private static string AddMaterial(ObjMesh mesh, MeshMaterial material)
+    {
+        var existing = mesh.Materials.FirstOrDefault(item =>
+            string.Equals(item.Name, material.Name, StringComparison.Ordinal));
+        if (existing is null)
+        {
+            mesh.Materials.Add(material);
+            return material.Name;
+        }
+        if (existing == material)
+            return existing.Name;
+
+        var uniqueName = $"{material.Name}_{mesh.Materials.Count + 1}";
+        mesh.Materials.Add(material with { Name = uniqueName });
+        return uniqueName;
     }
 
     private static float[] ComposeTransform(float[] translation, float[] scale, float angle, float[] axis)
@@ -765,9 +967,9 @@ public static class NfsNoLimitsM3gReader
         return false;
     }
 
-    private static bool TryReadSubmesh(byte[] payload, out int indexBufferId)
+    private static bool TryReadSubmesh(byte[] payload, out M3gSubmesh submesh)
     {
-        indexBufferId = 0;
+        submesh = default;
         var reader = new Cursor(payload, 8);
         if (!reader.TryReadUInt32(out var parameterCount) || parameterCount > 256)
             return false;
@@ -780,11 +982,12 @@ public static class NfsNoLimitsM3gReader
                 return false;
         }
         if (!reader.TryReadUInt32(out var rawIndexBufferId) ||
-            !reader.TryReadUInt32(out _) ||
+            !reader.TryReadUInt32(out var rawAppearanceId) ||
             rawIndexBufferId == 0 || rawIndexBufferId > int.MaxValue ||
+            rawAppearanceId > int.MaxValue ||
             reader.Remaining > 8)
             return false;
-        indexBufferId = (int)rawIndexBufferId;
+        submesh = new M3gSubmesh((int)rawIndexBufferId, (int)rawAppearanceId);
         return true;
     }
 
@@ -906,7 +1109,15 @@ public static class NfsNoLimitsM3gReader
         IReadOnlyList<TextureBuffer> TextureCoordinates);
     private sealed record TriangleStrip(IReadOnlyList<uint> Indices);
     private sealed record M3gMesh(int ObjectId, int VertexBuffer, IReadOnlyList<int> Submeshes);
-    private sealed record SceneNode(float[] Transform, IReadOnlyList<int> Children);
+    private readonly record struct M3gSubmesh(int IndexBufferId, int AppearanceId);
+    private sealed record M3gAppearance(
+        string? Name,
+        (double R, double G, double B, double A) BaseColor,
+        int TextureId);
+    private sealed record SceneNode(float[] Transform, IReadOnlyList<int> Children, string? Name);
+    private sealed record SceneGraph(
+        IReadOnlyDictionary<int, float[]> Transforms,
+        IReadOnlyDictionary<int, string> MeshNames);
 
     private ref struct Cursor
     {

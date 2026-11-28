@@ -139,6 +139,7 @@ public static class RevoltPrmReader
             mesh.TextureCoordinates.Add(null);
         }
 
+        mesh.EnsureDefaultGroupAndMaterial(intermediate ? "Re-Volt I-P" : "Re-Volt PRM");
         return mesh;
     }
 }
