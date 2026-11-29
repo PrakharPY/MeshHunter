@@ -4,7 +4,8 @@ MeshHunter is a Windows-only WPF starter application for scanning game asset fil
 
 ## Current features
 
-- File menu with Import, Export, and Exit; View filters for All, Mesh, Texture, and Others
+- File menu with Import, Export, and Exit; high-contrast View filters for All, Mesh, Texture, and Others; Help > About includes usage guidance and the experimental-use disclaimer
+- MeshHunter v0.3.0 is shown in the window title; an original target-inspired icon is used for the window and Windows executable
 - Import files or scan a folder; Analyze lists discovered assets in the left pane
 - ZIP extraction with path traversal protection, nested archive scanning, and entry/expanded-size limits
 - ZIP, GZIP, and ZLIB signature/extension detection with decompression limits

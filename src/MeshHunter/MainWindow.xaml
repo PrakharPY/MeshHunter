@@ -1,7 +1,7 @@
 <Window x:Class="MeshHunter.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="MeshHunter — Asset Inspector" Height="820" Width="1320" MinHeight="600" MinWidth="900"
+        Title="MeshHunter" Icon="Assets/MeshHunter.ico" Height="820" Width="1320" MinHeight="600" MinWidth="900"
         Background="{StaticResource WindowBrush}" Foreground="#FFE8EAF0">
   <DockPanel>
     <Menu DockPanel.Dock="Top" Background="#FF252A33" Foreground="#FFE8EAF0">
@@ -16,6 +16,9 @@
         <MenuItem Header="_Mesh" Tag="Mesh" IsCheckable="True" Click="AssetFilter_Click" />
         <MenuItem Header="_Texture" Tag="Texture" IsCheckable="True" Click="AssetFilter_Click" />
         <MenuItem Header="_Others" Tag="Others" IsCheckable="True" Click="AssetFilter_Click" />
+      </MenuItem>
+      <MenuItem Header="_Help">
+        <MenuItem Header="_About MeshHunter" Click="About_Click" />
       </MenuItem>
     </Menu>
     <StatusBar DockPanel.Dock="Bottom" Background="#FF252A33" Foreground="#FFCFD5DF">

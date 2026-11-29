@@ -8,8 +8,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MeshHunter</AssemblyName>
     <RootNamespace>MeshHunter</RootNamespace>
+    <Version>0.3.0</Version>
+    <ApplicationIcon>Assets\MeshHunter.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="System.IO" />
+    <Resource Include="Assets\MeshHunter.ico" />
   </ItemGroup>
 </Project>

@@ -6,6 +6,20 @@
     <SolidColorBrush x:Key="PanelBrush" Color="#FF20242B" />
     <SolidColorBrush x:Key="WindowBrush" Color="#FF171A20" />
     <SolidColorBrush x:Key="AccentBrush" Color="#FF4E9BE8" />
+    <Style TargetType="{x:Type MenuItem}">
+      <Setter Property="Background" Value="#FF252A33" />
+      <Setter Property="Foreground" Value="#FFE8EAF0" />
+      <Setter Property="Padding" Value="10,5" />
+      <Style.Triggers>
+        <Trigger Property="IsHighlighted" Value="True">
+          <Setter Property="Background" Value="#FF3A4658" />
+          <Setter Property="Foreground" Value="White" />
+        </Trigger>
+        <Trigger Property="IsEnabled" Value="False">
+          <Setter Property="Foreground" Value="#FF929BA9" />
+        </Trigger>
+      </Style.Triggers>
+    </Style>
     <Style TargetType="{x:Type ComboBox}">
       <Setter Property="Background" Value="#FF181B21" />
       <Setter Property="Foreground" Value="#FFE8EAF0" />

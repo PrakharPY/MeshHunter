@@ -40,6 +40,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Title = $"MeshHunter v{ApplicationVersion} — Asset Inspector";
         _assetView = CollectionViewSource.GetDefaultView(_assets);
         _assetView.Filter = IsVisibleAsset;
         AssetList.ItemsSource = _assetView;
@@ -49,6 +50,27 @@ public partial class MainWindow : Window
             try { if (Directory.Exists(_workspace)) Directory.Delete(_workspace, true); }
             catch { /* Temporary-file cleanup is best effort. */ }
         };
+    }
+
+    private static string ApplicationVersion =>
+        typeof(MainWindow).Assembly.GetName().Version?.ToString(3)
+        ?? throw new InvalidOperationException("The application version is not available.");
+
+    private void About_Click(object sender, RoutedEventArgs e)
+    {
+        var message = $"""
+            MeshHunter v{ApplicationVersion}
+
+            Usage:
+            1. Import game files with File > Import, or choose a folder to scan.
+            2. Select Analyze to find supported assets.
+            3. Select a mesh or texture to preview it. Use File > Export or right-click assets to export supported files.
+
+            Created by Prakhar Kumar Yadav
+
+            This application is for experimental purposes only and not for commercial use.
+            """;
+        MessageBox.Show(this, message, $"About MeshHunter v{ApplicationVersion}", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void Import_Click(object sender, RoutedEventArgs e)
