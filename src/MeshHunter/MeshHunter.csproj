@@ -8,11 +8,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MeshHunter</AssemblyName>
     <RootNamespace>MeshHunter</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <ApplicationIcon>Assets\MeshHunter.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="System.IO" />
     <Resource Include="Assets\MeshHunter.ico" />
+    <EmbeddedResource Include="Assets\Unity46TypeTrees.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="AssetRipper.TextureDecoder" Version="2.7.0" />
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
   </ItemGroup>
 </Project>

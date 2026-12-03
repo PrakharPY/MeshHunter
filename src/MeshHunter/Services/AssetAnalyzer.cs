@@ -42,7 +42,55 @@ public sealed class AssetAnalyzer
         var extension = Path.GetExtension(fullPath);
         var gameExtractRoot = Path.Combine(workspace, Guid.NewGuid().ToString("N"));
         progress?.Invoke($"Analyzing format: {Path.GetFileName(fullPath)}");
-        if ((extension.Equals(".zip", StringComparison.OrdinalIgnoreCase) || HasSignature(fullPath, 0x50, 0x4B, 0x03, 0x04)) && depth < 3)
+        if (depth < 3 &&
+            HasUnityBundleSignature(fullPath) &&
+            UnityBundleExtractor.TryExtract(fullPath, gameExtractRoot, out var unitySummary))
+        {
+            results.Add(new(
+                Path.GetFileName(fullPath),
+                fullPath,
+                AssetKind.Archive,
+                $"Unity {unitySummary.Format}",
+                "Unity bundle found",
+                $"Unity player {unitySummary.PlayerVersion}; engine {unitySummary.EngineVersion}. " +
+                $"Extracted {unitySummary.ExtractedCount} of {unitySummary.EntryCount} bundle entries for scanning."));
+            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress);
+        }
+        else if (UnitySerializedAssetReader.TryExtract(fullPath, gameExtractRoot, out var serializedSummary))
+        {
+            var description =
+                $"Unity serialized file v{serializedSummary.SerializedFileVersion}, engine {serializedSummary.EngineVersion}; " +
+                $"{serializedSummary.ObjectCount} objects, {serializedSummary.MeshCount} meshes, " +
+                $"{serializedSummary.TextureCount} textures. Extracted {serializedSummary.ExtractedMeshCount} meshes and " +
+                $"{serializedSummary.ExtractedTextureCount} textures; " +
+                $"{serializedSummary.UnsupportedTextureCount} texture formats are unsupported.";
+            results.Add(new(
+                Path.GetFileName(fullPath),
+                fullPath,
+                serializedSummary.ExtractedMeshCount + serializedSummary.ExtractedTextureCount > 0
+                    ? AssetKind.Archive
+                    : AssetKind.Other,
+                $"Unity serialized assets ({serializedSummary.EngineVersion})",
+                serializedSummary.ExtractedMeshCount + serializedSummary.ExtractedTextureCount > 0
+                    ? "Unity assets extracted"
+                    : "Unity serialized assets found",
+                description));
+            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress);
+        }
+        else if (IsUnitySplitAsset(fullPath, out var splitBasePath))
+        {
+            var hasBaseFile = File.Exists(splitBasePath);
+            results.Add(new(
+                Path.GetFileName(fullPath),
+                fullPath,
+                AssetKind.Other,
+                "Unity split asset data",
+                hasBaseFile ? "Base asset metadata required" : "Companion split data required",
+                hasBaseFile
+                    ? $"This is an external data chunk. Analyze its companion {Path.GetFileName(splitBasePath)} to resolve object metadata and references."
+                    : $"This split data chunk cannot be parsed alone. Provide the complete consecutive .split0 through .splitN set; when .split0 contains the serialized-file header, a separate {Path.GetFileName(splitBasePath)} file is not required."));
+        }
+        else if ((extension.Equals(".zip", StringComparison.OrdinalIgnoreCase) || HasSignature(fullPath, 0x50, 0x4B, 0x03, 0x04)) && depth < 3)
         {
             var isBdaeBundle = extension.Equals(".bdae", StringComparison.OrdinalIgnoreCase);
             results.Add(new(
@@ -348,6 +396,29 @@ public sealed class AssetAnalyzer
         if (stream.Length < signature.Length) return false;
         Span<byte> actual = stackalloc byte[signature.Length];
         return ReadPrefix(stream, actual) == actual.Length && actual.SequenceEqual(signature);
+    }
+
+    private static bool HasUnityBundleSignature(string path)
+    {
+        using var stream = File.OpenRead(path);
+        Span<byte> signature = stackalloc byte[9];
+        return stream.Read(signature) == signature.Length &&
+               UnityBundleReader.HasBundleSignature(signature);
+    }
+
+    private static bool IsUnitySplitAsset(string path, out string basePath)
+    {
+        var name = Path.GetFileName(path);
+        var marker = name.LastIndexOf(".split", StringComparison.OrdinalIgnoreCase);
+        if (marker < 0 ||
+            !int.TryParse(name.AsSpan(marker + ".split".Length), out _))
+        {
+            basePath = "";
+            return false;
+        }
+
+        basePath = Path.Combine(Path.GetDirectoryName(path)!, name[..marker]);
+        return true;
     }
 
     private static bool IsNfsNoLimitsBin(string path)

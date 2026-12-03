@@ -10,6 +10,23 @@ namespace MeshHunter.Tests;
 public sealed class GameFormatReaderTests
 {
     [Fact]
+    public void AnalyzesFolderContainingUnityAssetWithoutTypeTreesWhenNoFilesAreExtracted()
+    {
+        using var temp = new TemporaryDirectory();
+        var inputDirectory = Path.Combine(temp.Path, "game-data");
+        var workspace = Path.Combine(temp.Path, "analysis-workspace");
+        Directory.CreateDirectory(inputDirectory);
+        Directory.CreateDirectory(workspace);
+        var path = Path.Combine(inputDirectory, "sharedassets.assets");
+        File.WriteAllBytes(path, CreateUnitySerializedFileWithoutTypeTrees());
+
+        var results = new AssetAnalyzer().Analyze([inputDirectory], workspace);
+
+        var asset = Assert.Single(results, result => result.Format == "Unity serialized assets (2022.3.0f1)");
+        Assert.Contains("0 objects", asset.Description);
+    }
+
+    [Fact]
     public void ReadsRevoltPrmPolygonTextureCoordinatesAndSplitsUvSeams()
     {
         using var temp = new TemporaryDirectory();
@@ -616,6 +633,29 @@ public sealed class GameFormatReaderTests
         using var stream = new MemoryStream();
         using (var compressor = new ZLibStream(stream, CompressionLevel.Optimal, leaveOpen: true))
             compressor.Write(data);
+        return stream.ToArray();
+    }
+
+    private static byte[] CreateUnitySerializedFileWithoutTypeTrees()
+    {
+        using var stream = new MemoryStream();
+        stream.Write(new byte[20]);
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+        {
+            writer.Write(Encoding.ASCII.GetBytes("2022.3.0f1\0"));
+            writer.Write(0);
+            writer.Write(false);
+            writer.Write(0);
+            writer.Write(0);
+        }
+
+        var fileSize = checked((uint)stream.Length);
+        var header = stream.GetBuffer().AsSpan(0, 20);
+        BinaryPrimitives.WriteUInt32BigEndian(header, fileSize - 20);
+        BinaryPrimitives.WriteUInt32BigEndian(header[4..], fileSize);
+        BinaryPrimitives.WriteUInt32BigEndian(header[8..], 15);
+        BinaryPrimitives.WriteUInt32BigEndian(header[12..], fileSize);
+        header[16] = 0;
         return stream.ToArray();
     }
 

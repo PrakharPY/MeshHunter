@@ -1,0 +1,256 @@
+# Unity 4.6.1p5 / 4.6.3f1 class layouts; fields are classId|level|type|name|byteSize|metaFlags
+43|0|Mesh|Base|-1|32768
+43|1|string|m_Name|-1|32769
+43|2|Array|Array|-1|16385
+43|3|int|size|4|1
+43|3|char|data|1|1
+43|1|vector|m_SubMeshes|-1|1
+43|2|Array|Array|-1|1
+43|3|int|size|4|1
+43|3|SubMesh|data|44|1
+43|4|unsigned int|firstByte|4|1
+43|4|unsigned int|indexCount|4|1
+43|4|int|topology|4|1
+43|4|unsigned int|firstVertex|4|1
+43|4|unsigned int|vertexCount|4|1
+43|4|AABB|localAABB|24|1
+43|5|Vector3f|m_Center|12|2097153
+43|6|float|x|4|2097153
+43|6|float|y|4|2097153
+43|6|float|z|4|2097153
+43|5|Vector3f|m_Extent|12|2097153
+43|6|float|x|4|2097153
+43|6|float|y|4|2097153
+43|6|float|z|4|2097153
+43|1|BlendShapeData|m_Shapes|-1|32769
+43|2|vector|vertices|-1|1
+43|3|Array|Array|-1|1
+43|4|int|size|4|1
+43|4|BlendShapeVertex|data|40|1
+43|5|Vector3f|vertex|12|2097153
+43|6|float|x|4|2097153
+43|6|float|y|4|2097153
+43|6|float|z|4|2097153
+43|5|Vector3f|normal|12|2097153
+43|6|float|x|4|2097153
+43|6|float|y|4|2097153
+43|6|float|z|4|2097153
+43|5|Vector3f|tangent|12|2097153
+43|6|float|x|4|2097153
+43|6|float|y|4|2097153
+43|6|float|z|4|2097153
+43|5|unsigned int|index|4|1
+43|2|vector|shapes|-1|32769
+43|3|Array|Array|-1|32769
+43|4|int|size|4|1
+43|4|MeshBlendShape|data|10|32769
+43|5|unsigned int|firstVertex|4|1
+43|5|unsigned int|vertexCount|4|1
+43|5|bool|hasNormals|1|1
+43|5|bool|hasTangents|1|16385
+43|2|vector|channels|-1|32769
+43|3|Array|Array|-1|32769
+43|4|int|size|4|1
+43|4|MeshBlendShapeChannel|data|-1|32769
+43|5|string|name|-1|32769
+43|6|Array|Array|-1|16385
+43|7|int|size|4|1
+43|7|char|data|1|1
+43|5|unsigned int|nameHash|4|1
+43|5|int|frameIndex|4|1
+43|5|int|frameCount|4|1
+43|2|vector|fullWeights|-1|1
+43|3|Array|Array|-1|1
+43|4|int|size|4|1
+43|4|float|data|4|1
+43|1|vector|m_BindPose|-1|1
+43|2|Array|Array|-1|1
+43|3|int|size|4|1
+43|3|Matrix4x4f|data|64|1
+43|4|float|e00|4|1
+43|4|float|e01|4|1
+43|4|float|e02|4|1
+43|4|float|e03|4|1
+43|4|float|e10|4|1
+43|4|float|e11|4|1
+43|4|float|e12|4|1
+43|4|float|e13|4|1
+43|4|float|e20|4|1
+43|4|float|e21|4|1
+43|4|float|e22|4|1
+43|4|float|e23|4|1
+43|4|float|e30|4|1
+43|4|float|e31|4|1
+43|4|float|e32|4|1
+43|4|float|e33|4|1
+43|1|vector|m_BoneNameHashes|-1|1
+43|2|Array|Array|-1|1
+43|3|int|size|4|1
+43|3|unsigned int|data|4|1
+43|1|unsigned int|m_RootBoneNameHash|4|1
+43|1|UInt8|m_MeshCompression|1|1
+43|1|UInt8|m_StreamCompression|1|1
+43|1|bool|m_IsReadable|1|1
+43|1|bool|m_KeepVertices|1|1
+43|1|bool|m_KeepIndices|1|16385
+43|1|vector|m_IndexBuffer|-1|32769
+43|2|Array|Array|-1|16385
+43|3|int|size|4|1
+43|3|UInt8|data|1|1
+43|1|vector|m_Skin|-1|1
+43|2|Array|Array|-1|1
+43|3|int|size|4|1
+43|3|BoneInfluence|data|32|1
+43|4|float|weight[0]|4|1
+43|4|float|weight[1]|4|1
+43|4|float|weight[2]|4|1
+43|4|float|weight[3]|4|1
+43|4|int|boneIndex[0]|4|1
+43|4|int|boneIndex[1]|4|1
+43|4|int|boneIndex[2]|4|1
+43|4|int|boneIndex[3]|4|1
+43|1|VertexData|m_VertexData|-1|49153
+43|2|unsigned int|m_CurrentChannels|4|1
+43|2|unsigned int|m_VertexCount|4|1
+43|2|vector|m_Channels|-1|1
+43|3|Array|Array|-1|1
+43|4|int|size|4|1
+43|4|ChannelInfo|data|4|1
+43|5|UInt8|stream|1|1
+43|5|UInt8|offset|1|1
+43|5|UInt8|format|1|1
+43|5|UInt8|dimension|1|1
+43|2|vector|m_Streams|-1|1
+43|3|Array|Array|-1|1
+43|4|int|size|4|1
+43|4|StreamInfo|data|12|1
+43|5|unsigned int|channelMask|4|1
+43|5|unsigned int|offset|4|1
+43|5|UInt8|stride|1|1
+43|5|UInt8|dividerOp|1|1
+43|5|UInt16|frequency|2|1
+43|2|TypelessData|m_DataSize|-1|16385
+43|3|int|size|4|1
+43|3|UInt8|data|1|1
+43|1|CompressedMesh|m_CompressedMesh|-1|32769
+43|2|PackedBitVector|m_Vertices|-1|32769
+43|3|unsigned int|m_NumItems|4|1
+43|3|float|m_Range|4|1
+43|3|float|m_Start|4|1
+43|3|vector|m_Data|-1|32769
+43|4|Array|Array|-1|16385
+43|5|int|size|4|1
+43|5|UInt8|data|1|1
+43|3|UInt8|m_BitSize|1|16385
+43|2|PackedBitVector|m_UV|-1|32769
+43|3|unsigned int|m_NumItems|4|1
+43|3|float|m_Range|4|1
+43|3|float|m_Start|4|1
+43|3|vector|m_Data|-1|32769
+43|4|Array|Array|-1|16385
+43|5|int|size|4|1
+43|5|UInt8|data|1|1
+43|3|UInt8|m_BitSize|1|16385
+43|2|PackedBitVector|m_BindPoses|-1|32769
+43|3|unsigned int|m_NumItems|4|1
+43|3|float|m_Range|4|1
+43|3|float|m_Start|4|1
+43|3|vector|m_Data|-1|32769
+43|4|Array|Array|-1|16385
+43|5|int|size|4|1
+43|5|UInt8|data|1|1
+43|3|UInt8|m_BitSize|1|16385
+43|2|PackedBitVector|m_Normals|-1|32769
+43|3|unsigned int|m_NumItems|4|1
+43|3|float|m_Range|4|1
+43|3|float|m_Start|4|1
+43|3|vector|m_Data|-1|32769
+43|4|Array|Array|-1|16385
+43|5|int|size|4|1
+43|5|UInt8|data|1|1
+43|3|UInt8|m_BitSize|1|16385
+43|2|PackedBitVector|m_Tangents|-1|32769
+43|3|unsigned int|m_NumItems|4|1
+43|3|float|m_Range|4|1
+43|3|float|m_Start|4|1
+43|3|vector|m_Data|-1|32769
+43|4|Array|Array|-1|16385
+43|5|int|size|4|1
+43|5|UInt8|data|1|1
+43|3|UInt8|m_BitSize|1|16385
+43|2|PackedBitVector|m_Weights|-1|32769
+43|3|unsigned int|m_NumItems|4|1
+43|3|vector|m_Data|-1|32769
+43|4|Array|Array|-1|16385
+43|5|int|size|4|1
+43|5|UInt8|data|1|1
+43|3|UInt8|m_BitSize|1|16385
+43|2|PackedBitVector|m_NormalSigns|-1|32769
+43|3|unsigned int|m_NumItems|4|1
+43|3|vector|m_Data|-1|32769
+43|4|Array|Array|-1|16385
+43|5|int|size|4|1
+43|5|UInt8|data|1|1
+43|3|UInt8|m_BitSize|1|16385
+43|2|PackedBitVector|m_TangentSigns|-1|32769
+43|3|unsigned int|m_NumItems|4|1
+43|3|vector|m_Data|-1|32769
+43|4|Array|Array|-1|16385
+43|5|int|size|4|1
+43|5|UInt8|data|1|1
+43|3|UInt8|m_BitSize|1|16385
+43|2|PackedBitVector|m_BoneIndices|-1|32769
+43|3|unsigned int|m_NumItems|4|1
+43|3|vector|m_Data|-1|32769
+43|4|Array|Array|-1|16385
+43|5|int|size|4|1
+43|5|UInt8|data|1|1
+43|3|UInt8|m_BitSize|1|16385
+43|2|PackedBitVector|m_Triangles|-1|32769
+43|3|unsigned int|m_NumItems|4|1
+43|3|vector|m_Data|-1|32769
+43|4|Array|Array|-1|16385
+43|5|int|size|4|1
+43|5|UInt8|data|1|1
+43|3|UInt8|m_BitSize|1|16385
+43|2|PackedBitVector|m_Colors|-1|32769
+43|3|unsigned int|m_NumItems|4|1
+43|3|vector|m_Data|-1|32769
+43|4|Array|Array|-1|16385
+43|5|int|size|4|1
+43|5|UInt8|data|1|1
+43|3|UInt8|m_BitSize|1|16385
+43|1|AABB|m_LocalAABB|24|1
+43|2|Vector3f|m_Center|12|2097153
+43|3|float|x|4|2097153
+43|3|float|y|4|2097153
+43|3|float|z|4|2097153
+43|2|Vector3f|m_Extent|12|2097153
+43|3|float|x|4|2097153
+43|3|float|y|4|2097153
+43|3|float|z|4|2097153
+43|1|int|m_MeshUsageFlags|4|1
+28|0|Texture2D|Base|-1|32768
+28|1|string|m_Name|-1|49153
+28|2|Array|Array|-1|16385
+28|3|int|size|4|1
+28|3|char|data|1|1
+28|1|int|m_Width|4|16
+28|1|int|m_Height|4|16
+28|1|int|m_CompleteImageSize|4|16
+28|1|int|m_TextureFormat|4|1
+28|1|bool|m_MipMap|1|16
+28|1|bool|m_IsReadable|1|0
+28|1|bool|m_ReadAllowed|1|16400
+28|1|int|m_ImageCount|4|16
+28|1|int|m_TextureDimension|4|1
+28|1|GLTextureSettings|m_TextureSettings|16|0
+28|2|int|m_FilterMode|4|0
+28|2|int|m_Aniso|4|0
+28|2|float|m_MipBias|4|0
+28|2|int|m_WrapMode|4|0
+28|1|int|m_LightmapFormat|4|0
+28|1|int|m_ColorSpace|4|0
+28|1|TypelessData|image data|-1|16385
+28|2|int|size|4|1
+28|2|UInt8|data|1|1
