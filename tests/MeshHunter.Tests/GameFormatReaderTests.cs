@@ -94,6 +94,22 @@ public sealed class GameFormatReaderTests
     }
 
     [Fact]
+    public void CancelsAnalysisWhenProgressCallbackRequestsCancellation()
+    {
+        using var temp = new TemporaryDirectory();
+        var path = Path.Combine(temp.Path, "unrecognized.dat");
+        File.WriteAllBytes(path, [0x00]);
+        using var cancellation = new CancellationTokenSource();
+
+        Assert.Throws<OperationCanceledException>(() =>
+            new AssetAnalyzer().Analyze(
+                [path],
+                temp.Path,
+                _ => cancellation.Cancel(),
+                cancellation.Token));
+    }
+
+    [Fact]
     public void ReadsRevoltPrmPolygonTextureCoordinatesAndSplitsUvSeams()
     {
         using var temp = new TemporaryDirectory();

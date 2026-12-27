@@ -16,17 +16,32 @@ public sealed class AssetAnalyzer
         ".fbx", ".gltf", ".glb", ".stl", ".dae", ".ply", ".p3d"
     };
 
-    public IReadOnlyList<AssetEntry> Analyze(IEnumerable<string> inputs, string workspace, Action<string>? progress = null)
+    public IReadOnlyList<AssetEntry> Analyze(
+        IEnumerable<string> inputs,
+        string workspace,
+        Action<string>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         var results = new List<AssetEntry>();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var input in inputs)
-            GatherFiles(input, results, workspace, visited, 0, progress);
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            GatherFiles(input, results, workspace, visited, 0, progress, cancellationToken);
+        }
         return results;
     }
 
-    private static void GatherFiles(string path, List<AssetEntry> results, string workspace, HashSet<string> visited, int depth, Action<string>? progress)
+    private static void GatherFiles(
+        string path,
+        List<AssetEntry> results,
+        string workspace,
+        HashSet<string> visited,
+        int depth,
+        Action<string>? progress,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(path)) return;
         var fullPath = Path.GetFullPath(path);
         if (!visited.Add(fullPath)) return;
@@ -34,7 +49,7 @@ public sealed class AssetAnalyzer
         if (Directory.Exists(fullPath))
         {
             foreach (var file in Directory.EnumerateFiles(fullPath, "*", SearchOption.AllDirectories))
-                GatherFiles(file, results, workspace, visited, depth + 1, progress);
+                GatherFiles(file, results, workspace, visited, depth + 1, progress, cancellationToken);
             return;
         }
         if (!File.Exists(fullPath)) return;
@@ -42,6 +57,7 @@ public sealed class AssetAnalyzer
         var extension = Path.GetExtension(fullPath);
         var gameExtractRoot = Path.Combine(workspace, Guid.NewGuid().ToString("N"));
         progress?.Invoke($"Analyzing format: {Path.GetFileName(fullPath)}");
+        cancellationToken.ThrowIfCancellationRequested();
         if (depth < 3 &&
             HasUnityBundleSignature(fullPath) &&
             UnityBundleExtractor.TryExtract(fullPath, gameExtractRoot, out var unitySummary))
@@ -54,7 +70,7 @@ public sealed class AssetAnalyzer
                 "Unity bundle found",
                 $"Unity player {unitySummary.PlayerVersion}; engine {unitySummary.EngineVersion}. " +
                 $"Extracted {unitySummary.ExtractedCount} of {unitySummary.EntryCount} bundle entries for scanning."));
-            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress);
+            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress, cancellationToken);
         }
         else if (!UnrealAssetExtractor.IsCandidatePath(fullPath) &&
                  UnitySerializedAssetReader.TryExtract(fullPath, gameExtractRoot, out var serializedSummary))
@@ -76,7 +92,7 @@ public sealed class AssetAnalyzer
                     ? "Unity assets extracted"
                     : "Unity serialized assets found",
                 description));
-            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress);
+            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress, cancellationToken);
         }
         else if (depth < 3 &&
                  UnrealAssetExtractor.TryExtract(fullPath, gameExtractRoot, out var unrealSummary))
@@ -104,9 +120,9 @@ public sealed class AssetAnalyzer
                 $"{unrealSummary.Format} (CUE4Parse)",
                 status,
                 details));
-            MarkUnrealPackagesVisited(fullPath, visited);
+            MarkUnrealPackagesVisited(fullPath, visited, cancellationToken);
             if (extractedCount > 0)
-                GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress);
+                GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress, cancellationToken);
         }
         else if (IsUnitySplitAsset(fullPath, out var splitBasePath))
         {
@@ -135,21 +151,21 @@ public sealed class AssetAnalyzer
                     : "Standard ZIP archive. Its contents are extracted and scanned."));
             var extractRoot = Path.Combine(workspace, Guid.NewGuid().ToString("N"));
             progress?.Invoke($"Extracting ZIP archive: {Path.GetFileName(fullPath)}");
-            ExtractZip(fullPath, extractRoot, results, workspace, visited, depth + 1, progress);
+            ExtractZip(fullPath, extractRoot, results, workspace, visited, depth + 1, progress, cancellationToken);
         }
         else if ((extension.Equals(".gz", StringComparison.OrdinalIgnoreCase) || HasSignature(fullPath, 0x1F, 0x8B)) && depth < 3)
         {
             results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Archive, "GZIP", "Compressed file found", "GZIP-compressed content is decompressed and scanned."));
             progress?.Invoke($"Decompressing GZIP file: {Path.GetFileName(fullPath)}");
-            var outputPath = DecompressGzip(fullPath, workspace);
-            GatherFiles(outputPath, results, workspace, visited, depth + 1, progress);
+            var outputPath = DecompressGzip(fullPath, workspace, cancellationToken);
+            GatherFiles(outputPath, results, workspace, visited, depth + 1, progress, cancellationToken);
         }
         else if ((extension.Equals(".zlib", StringComparison.OrdinalIgnoreCase) || HasZlibHeader(fullPath)) && depth < 3)
         {
             results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Archive, "ZLIB", "Compressed file found", "ZLIB-compressed content is decompressed and scanned."));
             progress?.Invoke($"Decompressing ZLIB file: {Path.GetFileName(fullPath)}");
-            var outputPath = DecompressZlib(fullPath, workspace);
-            GatherFiles(outputPath, results, workspace, visited, depth + 1, progress);
+            var outputPath = DecompressZlib(fullPath, workspace, cancellationToken);
+            GatherFiles(outputPath, results, workspace, visited, depth + 1, progress, cancellationToken);
         }
         else if (depth < 3 && HasSignature(fullPath, 0x50, 0x4C, 0x5A, 0x50) &&
                  GameArchiveExtractor.TryExtractRagingThunderPlzp(fullPath, gameExtractRoot, out var plzpSummary))
@@ -161,7 +177,7 @@ public sealed class AssetAnalyzer
                 plzpSummary.Format,
                 "Compressed payload found",
                 "Raging Thunder 2 PLZP payload was decompressed and its model or texture contents are scanned."));
-            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress);
+            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress, cancellationToken);
         }
         else if (extension.Equals(".bar", StringComparison.OrdinalIgnoreCase) && depth < 3 &&
                  GameArchiveExtractor.TryExtractAsphaltBar(fullPath, gameExtractRoot, out var asphaltSummary))
@@ -173,7 +189,7 @@ public sealed class AssetAnalyzer
                 asphaltSummary.Format,
                 "Archive found",
                 $"Extracted {asphaltSummary.ExtractedCount} of {asphaltSummary.EntryCount} entries; {asphaltSummary.SkippedCount} entries use an unsupported encoding."));
-            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress);
+            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress, cancellationToken);
         }
         else if (depth < 3 && HasSignature(fullPath, 0x46, 0x55, 0x46, 0x53) &&
                  GameArchiveExtractor.TryExtractRagingThunderVfs(fullPath, gameExtractRoot, out var vfsSummary))
@@ -185,7 +201,7 @@ public sealed class AssetAnalyzer
                 vfsSummary.Format,
                 "Archive found",
                 $"Extracted {vfsSummary.ExtractedCount} of {vfsSummary.EntryCount} entries; discovered meshes and textures are scanned recursively."));
-            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress);
+            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress, cancellationToken);
         }
         else if (extension.Length == 0 && depth < 3 &&
                  EmbeddedImageExtractor.TryExtract(fullPath, gameExtractRoot, out var embeddedImageCount))
@@ -197,7 +213,7 @@ public sealed class AssetAnalyzer
                 "Embedded PNG/JPEG collection",
                 "Texture collection found",
                 $"Extracted {embeddedImageCount} structurally validated embedded images; other proprietary texture records are not decoded."));
-            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress);
+            GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress, cancellationToken);
         }
         else if ((extension.Equals(".piff", StringComparison.OrdinalIgnoreCase) ||
                   HasSignature(fullPath, 0x50, 0x49, 0x46, 0x46)) &&
@@ -356,13 +372,20 @@ public sealed class AssetAnalyzer
         }
     }
 
-    private static void GatherExtractedFiles(string extractRoot, List<AssetEntry> results, string workspace, HashSet<string> visited, int depth, Action<string>? progress)
+    private static void GatherExtractedFiles(
+        string extractRoot,
+        List<AssetEntry> results,
+        string workspace,
+        HashSet<string> visited,
+        int depth,
+        Action<string>? progress,
+        CancellationToken cancellationToken)
     {
         foreach (var file in Directory.EnumerateFiles(extractRoot, "*", SearchOption.AllDirectories))
-            GatherFiles(file, results, workspace, visited, depth + 1, progress);
+            GatherFiles(file, results, workspace, visited, depth + 1, progress, cancellationToken);
     }
 
-    private static void MarkUnrealPackagesVisited(string path, HashSet<string> visited)
+    private static void MarkUnrealPackagesVisited(string path, HashSet<string> visited, CancellationToken cancellationToken)
     {
         var root = Path.GetDirectoryName(Path.GetFullPath(path));
         if (root is null || !Directory.Exists(root))
@@ -370,12 +393,21 @@ public sealed class AssetAnalyzer
 
         foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (UnrealAssetExtractor.IsCandidatePath(file))
                 visited.Add(Path.GetFullPath(file));
         }
     }
 
-    private static void ExtractZip(string archivePath, string destination, List<AssetEntry> results, string workspace, HashSet<string> visited, int depth, Action<string>? progress)
+    private static void ExtractZip(
+        string archivePath,
+        string destination,
+        List<AssetEntry> results,
+        string workspace,
+        HashSet<string> visited,
+        int depth,
+        Action<string>? progress,
+        CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(destination);
         using var archive = ZipFile.OpenRead(archivePath);
@@ -383,6 +415,7 @@ public sealed class AssetAnalyzer
         long totalExpanded = 0;
         foreach (var entry in archive.Entries)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrEmpty(entry.Name)) continue;
             totalExpanded += entry.Length;
             if (totalExpanded > 2L * 1024 * 1024 * 1024) throw new InvalidDataException("Archive expands beyond the 2 GiB safety limit.");
@@ -394,11 +427,11 @@ public sealed class AssetAnalyzer
 
             Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
             entry.ExtractToFile(targetPath, overwrite: true);
-            GatherFiles(targetPath, results, workspace, visited, depth, progress);
+            GatherFiles(targetPath, results, workspace, visited, depth, progress, cancellationToken);
         }
     }
 
-    private static string DecompressGzip(string compressedPath, string workspace)
+    private static string DecompressGzip(string compressedPath, string workspace, CancellationToken cancellationToken)
     {
         var sourceName = Path.GetFileName(compressedPath);
         var uncompressedName = Path.GetExtension(sourceName).Equals(".gz", StringComparison.OrdinalIgnoreCase)
@@ -411,11 +444,11 @@ public sealed class AssetAnalyzer
         using var source = File.OpenRead(compressedPath);
         using var gzip = new GZipStream(source, CompressionMode.Decompress);
         using var output = File.Create(destination);
-        CopyWithExpansionLimit(gzip, output);
+        CopyWithExpansionLimit(gzip, output, cancellationToken);
         return destination;
     }
 
-    private static string DecompressZlib(string compressedPath, string workspace)
+    private static string DecompressZlib(string compressedPath, string workspace, CancellationToken cancellationToken)
     {
         var sourceName = Path.GetFileName(compressedPath);
         var outputExtension = Path.GetExtension(sourceName).Equals(".zlib", StringComparison.OrdinalIgnoreCase)
@@ -427,17 +460,18 @@ public sealed class AssetAnalyzer
         using var source = File.OpenRead(compressedPath);
         using var zlib = new ZLibStream(source, CompressionMode.Decompress);
         using var output = File.Create(destination);
-        CopyWithExpansionLimit(zlib, output);
+        CopyWithExpansionLimit(zlib, output, cancellationToken);
         return destination;
     }
 
-    private static void CopyWithExpansionLimit(Stream source, Stream destination)
+    private static void CopyWithExpansionLimit(Stream source, Stream destination, CancellationToken cancellationToken)
     {
         var buffer = new byte[81920];
         long expanded = 0;
         int read;
         while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             expanded += read;
             if (expanded > 2L * 1024 * 1024 * 1024)
                 throw new InvalidDataException("Compressed file expands beyond the 2 GiB safety limit.");

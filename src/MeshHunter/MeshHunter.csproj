@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MeshHunter</AssemblyName>
     <RootNamespace>MeshHunter</RootNamespace>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
     <ApplicationIcon>Assets\MeshHunter.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

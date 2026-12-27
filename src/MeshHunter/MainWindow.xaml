@@ -6,7 +6,7 @@
   <DockPanel>
     <Menu DockPanel.Dock="Top" Background="#FF252A33" Foreground="#FFE8EAF0">
       <MenuItem Header="_File">
-        <MenuItem Header="_Import…" Click="Import_Click" InputGestureText="Ctrl+O" />
+        <MenuItem x:Name="ImportMenuItem" Header="_Import…" Click="Import_Click" InputGestureText="Ctrl+O" />
         <MenuItem Header="_Export selected mesh…" Click="Export_Click" InputGestureText="Ctrl+E" />
         <Separator/>
         <MenuItem Header="E_xit" Click="Exit_Click" />
@@ -36,15 +36,30 @@
             <TextBlock Text="Asset Inspector" FontSize="20" FontWeight="SemiBold" />
             <TextBlock x:Name="SourceText" Text="No input selected" TextWrapping="Wrap" Foreground="#FFAFB8C6" Margin="0,5,0,10" />
             <WrapPanel Margin="0,0,0,10">
-              <Button Content="Import files…" Click="Import_Click" Padding="12,6" Margin="0,0,8,0" />
-              <Button Content="Choose folder…" Click="ImportFolder_Click" Padding="12,6" />
+              <Button x:Name="ImportFilesButton" Content="Import files…" Click="Import_Click" Padding="12,6" Margin="0,0,8,0" />
+              <Button x:Name="ImportFolderButton" Content="Choose folder…" Click="ImportFolder_Click" Padding="12,6" />
             </WrapPanel>
-            <Button Content="Analyze" Click="Analyze_Click" Padding="10,7" Background="{StaticResource AccentBrush}" Foreground="White" FontWeight="SemiBold" />
+            <Grid Margin="0,0,0,4">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+              <Button x:Name="AnalyzeButton" Grid.Column="0" Content="Analyze" Click="Analyze_Click" Padding="10,7" Background="{StaticResource AccentBrush}" Foreground="White" FontWeight="SemiBold" />
+              <Button x:Name="CancelAnalysisButton" Grid.Column="1" Content="Cancel" Click="CancelAnalysis_Click" Padding="10,7" Margin="8,0,0,0" IsEnabled="False" />
+            </Grid>
+            <ProgressBar x:Name="AnalysisProgressBar" Height="3" IsIndeterminate="True" Visibility="Collapsed" />
             <TextBlock Text="Discovered assets" FontWeight="SemiBold" Margin="0,14,0,6" />
+            <TextBlock Text="Search by name, format, path, or status" Foreground="#FFAFB8C6" Margin="0,0,0,4" />
+            <TextBox x:Name="AssetSearchBox" TextChanged="AssetSearchBox_TextChanged"
+                     ToolTip="Search discovered assets by name, format, path, or status"
+                     Background="#FF181B21" Foreground="#FFE8EAF0" BorderBrush="#FF3A414D" Padding="6,4" />
+            <TextBlock x:Name="AssetCountText" Text="0 assets" Foreground="#FFAFB8C6" Margin="0,5,0,2" />
           </StackPanel>
           <ListBox x:Name="AssetList" SelectionMode="Extended" SelectionChanged="AssetList_SelectionChanged"
                    PreviewMouseRightButtonDown="AssetList_PreviewMouseRightButtonDown"
+                   ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
+                   VirtualizingPanel.VirtualizationMode="Recycling"
                    Background="#FF181B21" Foreground="#FFE8EAF0" BorderBrush="#FF3A414D">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
             <ListBox.ContextMenu>
               <ContextMenu>
                 <MenuItem Header="Export selected mesh(es) as…">

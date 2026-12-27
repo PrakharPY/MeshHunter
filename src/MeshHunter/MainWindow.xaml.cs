@@ -1,5 +1,5 @@
-using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using MeshHunter.Models;
 using MeshHunter.Services;
@@ -22,11 +23,13 @@ namespace MeshHunter;
 
 public partial class MainWindow : Window
 {
-    private readonly ObservableCollection<AssetEntry> _assets = new();
-    private readonly ICollectionView _assetView;
+    private IReadOnlyList<AssetEntry> _assets = Array.Empty<AssetEntry>();
+    private ICollectionView _assetView;
     private readonly List<string> _inputs = new();
     private readonly AssetAnalyzer _analyzer = new();
     private readonly string _workspace = Path.Combine(Path.GetTempPath(), "MeshHunter", Guid.NewGuid().ToString("N"));
+    private readonly DispatcherTimer _searchDebounceTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(180) };
+    private CancellationTokenSource? _analysisCancellation;
     private Point _lastMousePosition;
     private bool _isOrbiting;
     private double _orbitYaw = 0.7;
@@ -36,6 +39,7 @@ public partial class MainWindow : Window
     private string? _selectedPxcPath;
     private bool _updatingPxcModels;
     private string _assetFilter = "All";
+    private string _assetSearchQuery = string.Empty;
 
     public MainWindow()
     {
@@ -44,9 +48,16 @@ public partial class MainWindow : Window
         _assetView = CollectionViewSource.GetDefaultView(_assets);
         _assetView.Filter = IsVisibleAsset;
         AssetList.ItemsSource = _assetView;
+        _searchDebounceTimer.Tick += (_, _) =>
+        {
+            _searchDebounceTimer.Stop();
+            RefreshAssetView();
+        };
         Directory.CreateDirectory(_workspace);
         Closed += (_, _) =>
         {
+            _analysisCancellation?.Cancel();
+            _searchDebounceTimer.Stop();
             try { if (Directory.Exists(_workspace)) Directory.Delete(_workspace, true); }
             catch { /* Temporary-file cleanup is best effort. */ }
         };
@@ -97,6 +108,10 @@ public partial class MainWindow : Window
     private async void Analyze_Click(object sender, RoutedEventArgs e)
     {
         if (_inputs.Count == 0) { Import_Click(sender, e); if (_inputs.Count == 0) return; }
+        var inputs = _inputs.ToArray();
+        using var cancellation = new CancellationTokenSource();
+        _analysisCancellation = cancellation;
+        SetAnalysisRunning(true);
         StatusText.Text = "Analyzing files…";
         ActivityText.Text = "Analyzing input locations…";
         try
@@ -106,13 +121,34 @@ public partial class MainWindow : Window
                 ActivityText.Text = message;
                 StatusText.Text = message;
             });
-            var results = await Task.Run(() => _analyzer.Analyze(_inputs.ToArray(), _workspace, progress.Report));
+            var lastProgressAt = 0L;
+            var hasReportedProgress = false;
+            var results = await Task.Run(() => _analyzer.Analyze(inputs, _workspace, message =>
+            {
+                var now = Stopwatch.GetTimestamp();
+                if (!hasReportedProgress || Stopwatch.GetElapsedTime(lastProgressAt, now) >= TimeSpan.FromMilliseconds(150))
+                {
+                    hasReportedProgress = true;
+                    lastProgressAt = now;
+                    progress.Report(message);
+                }
+            }, cancellation.Token), cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
             ActivityText.Text = "Loading discovered assets…";
-            _assets.Clear();
-            foreach (var asset in results) _assets.Add(asset);
+            AssetList.SelectedItems.Clear();
+            _assets = results;
+            _assetView = CollectionViewSource.GetDefaultView(_assets);
+            _assetView.Filter = IsVisibleAsset;
+            AssetList.ItemsSource = _assetView;
+            UpdateAssetCount();
             DetailsText.Text = $"Analysis complete. Found {_assets.Count} recognized asset(s): {_assets.Count(a => a.Kind == AssetKind.Mesh)} mesh(es), {_assets.Count(a => a.Kind == AssetKind.Texture)} texture(s), {_assets.Count(a => a.Kind == AssetKind.Other)} other or unavailable asset(s).";
             StatusText.Text = $"Analysis complete — {_assets.Count} asset(s) found.";
             ActivityText.Text = $"Loaded {_assets.Count} asset(s).";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            StatusText.Text = "Analysis canceled.";
+            ActivityText.Text = "Analysis canceled. Existing discovered assets were kept.";
         }
         catch (Exception ex)
         {
@@ -120,6 +156,29 @@ public partial class MainWindow : Window
             ActivityText.Text = $"Analysis failed: {ex.Message}";
             MessageBox.Show(this, ex.Message, "MeshHunter analysis error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+        finally
+        {
+            _analysisCancellation = null;
+            SetAnalysisRunning(false);
+        }
+    }
+
+    private void CancelAnalysis_Click(object sender, RoutedEventArgs e)
+    {
+        _analysisCancellation?.Cancel();
+        CancelAnalysisButton.IsEnabled = false;
+        StatusText.Text = "Canceling analysis…";
+        ActivityText.Text = "Canceling analysis…";
+    }
+
+    private void SetAnalysisRunning(bool isRunning)
+    {
+        AnalyzeButton.IsEnabled = !isRunning;
+        CancelAnalysisButton.IsEnabled = isRunning;
+        ImportMenuItem.IsEnabled = !isRunning;
+        ImportFilesButton.IsEnabled = !isRunning;
+        ImportFolderButton.IsEnabled = !isRunning;
+        AnalysisProgressBar.Visibility = isRunning ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void AssetList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -203,21 +262,54 @@ public partial class MainWindow : Window
         _assetFilter = filter;
         foreach (var item in ViewMenu.Items.OfType<MenuItem>())
             item.IsChecked = string.Equals(item.Tag as string, filter, StringComparison.Ordinal);
+        RefreshAssetView();
+    }
+
+    private void AssetSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _assetSearchQuery = AssetSearchBox.Text.Trim();
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Start();
+    }
+
+    private void RefreshAssetView()
+    {
         _assetView.Refresh();
+        RemoveHiddenSelectedAssets();
+        UpdateAssetCount();
+    }
+
+    private void RemoveHiddenSelectedAssets()
+    {
         foreach (var asset in AssetList.SelectedItems.Cast<AssetEntry>().ToArray())
             if (!IsVisibleAsset(asset)) AssetList.SelectedItems.Remove(asset);
+    }
+
+    private void UpdateAssetCount()
+    {
+        var visibleCount = AssetList.Items.Count;
+        AssetCountText.Text = visibleCount == _assets.Count
+            ? $"{_assets.Count} assets"
+            : $"{visibleCount} of {_assets.Count} assets";
     }
 
     private bool IsVisibleAsset(object item)
     {
         if (item is not AssetEntry asset) return false;
-        return _assetFilter switch
+        var matchesKind = _assetFilter switch
         {
             "Mesh" => asset.Kind == AssetKind.Mesh,
             "Texture" => asset.Kind == AssetKind.Texture,
             "Others" => asset.Kind is not (AssetKind.Mesh or AssetKind.Texture),
             _ => true
         };
+        if (!matchesKind) return false;
+
+        return _assetSearchQuery.Length == 0 ||
+               asset.Name.Contains(_assetSearchQuery, StringComparison.OrdinalIgnoreCase) ||
+               asset.Format.Contains(_assetSearchQuery, StringComparison.OrdinalIgnoreCase) ||
+               asset.Path.Contains(_assetSearchQuery, StringComparison.OrdinalIgnoreCase) ||
+               asset.Status.Contains(_assetSearchQuery, StringComparison.OrdinalIgnoreCase);
     }
 
     private void ShowPxcModels(AssetEntry asset)

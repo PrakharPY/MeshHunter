@@ -6,7 +6,9 @@ MeshHunter is a Windows-only WPF starter application for scanning game asset fil
 
 - File menu with Import, Export, and Exit; high-contrast View filters for All, Mesh, Texture, and Others; Help > About includes usage guidance and the experimental-use disclaimer
 - The current MeshHunter version is shown in the window title; an original target-inspired icon is used for the window and Windows executable
-- Import files or scan a folder; Analyze lists discovered assets in the left pane
+- Import files or scan a folder; Analyze shows progress and can be canceled while scanning between files and during bounded decompression
+- Search discovered assets by name, format, path, or status; filter by asset kind and see visible/total result counts
+- Recycled list virtualization keeps large discovered-asset lists lighter to render and scroll
 - ZIP extraction with path traversal protection, nested archive scanning, and entry/expanded-size limits
 - ZIP, GZIP, and ZLIB signature/extension detection with decompression limits
 - Raging Thunder FUFS and standalone PLZP extraction, including compressed `.bin` payloads; PIFF meshes, Polarbit PXC v19 scene models, and discovered PNG/DDS textures are scanned
