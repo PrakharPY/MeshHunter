@@ -1,13 +1,13 @@
 namespace MeshHunter.Services;
 
-public sealed record TgaImage(int Width, int Height, byte[] BgraPixels);
+public sealed record TextureImage(int Width, int Height, byte[] BgraPixels);
 
 public static class TgaTextureReader
 {
     private const int HeaderSize = 18;
     private const long MaxPixelCount = 64_000_000;
 
-    public static TgaImage Read(string path)
+    public static TextureImage Read(string path)
     {
         var length = new FileInfo(path).Length;
         if (length < HeaderSize || length > 256L * 1024 * 1024)
@@ -16,7 +16,7 @@ public static class TgaTextureReader
         return Read(File.ReadAllBytes(path));
     }
 
-    public static TgaImage Read(ReadOnlySpan<byte> data)
+    public static TextureImage Read(ReadOnlySpan<byte> data)
     {
         if (data.Length < HeaderSize)
             throw new InvalidDataException("TGA header is truncated.");

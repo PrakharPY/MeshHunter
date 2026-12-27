@@ -8,12 +8,12 @@ public sealed class AssetAnalyzer
 {
     private static readonly HashSet<string> TextureExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".png", ".jpg", ".jpeg", ".dds", ".tga", ".bmp", ".tif", ".tiff", ".ktx", ".ktx2", ".webp"
+        ".png", ".jpg", ".jpeg", ".gif", ".dds", ".tga", ".bmp", ".tif", ".tiff", ".ktx", ".ktx2", ".webp"
     };
 
     private static readonly HashSet<string> UnsupportedMeshExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".fbx", ".gltf", ".glb", ".stl", ".dae", ".ply", ".p3d"
+        ".fbx", ".dae", ".p3d"
     };
 
     public IReadOnlyList<AssetEntry> Analyze(
@@ -322,16 +322,51 @@ public sealed class AssetAnalyzer
             else
                 results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Other, "OBJ (unparsed)", "Detected; importer not installed", "The file is not a valid Wavefront OBJ mesh supported by this build."));
         }
-        else if (extension.Equals(".glb", StringComparison.OrdinalIgnoreCase) &&
-                 GltfMeshReader.TryRead(fullPath, out _))
+        else if (extension.Equals(".gltf", StringComparison.OrdinalIgnoreCase) ||
+                 extension.Equals(".glb", StringComparison.OrdinalIgnoreCase))
         {
-            results.Add(new(
-                Path.GetFileName(fullPath),
-                fullPath,
-                AssetKind.Mesh,
-                "glTF 2.0 binary",
-                "Preview/export supported",
-                "Binary glTF triangle mesh detected. Preview and OBJ/GLB export preserve mesh groups, material names, and available UV coordinates."));
+            if (GltfMeshReader.TryRead(fullPath, out var gltfMesh, out var gltfError))
+            {
+                var format = extension.Equals(".glb", StringComparison.OrdinalIgnoreCase)
+                    ? "glTF 2.0 binary"
+                    : "glTF 2.0 JSON";
+                var animationSummary = gltfMesh.Animations.Count == 0
+                    ? " No node-transform animation clips were found."
+                    : $" {gltfMesh.Animations.Count} animation clip(s) are available for viewport playback and glTF/GLB export.";
+                results.Add(new(
+                    Path.GetFileName(fullPath),
+                    fullPath,
+                    AssetKind.Mesh,
+                    format,
+                    "Preview/export supported",
+                    "glTF 2.0 triangle mesh detected. Preview and export preserve supported mesh groups, materials, UV coordinates, and node transforms." +
+                    animationSummary +
+                    " JSON glTF supports one local or base64 buffer."));
+            }
+            else
+            {
+                results.Add(new(
+                    Path.GetFileName(fullPath),
+                    fullPath,
+                    AssetKind.Other,
+                    extension.TrimStart('.').ToUpperInvariant(),
+                    "Detected; unsupported or malformed glTF",
+                    $"The glTF 2.0 mesh or animation is malformed or unsupported: {gltfError}"));
+            }
+        }
+        else if (extension.Equals(".stl", StringComparison.OrdinalIgnoreCase))
+        {
+            if (StlMeshReader.TryRead(fullPath, out _))
+                results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Mesh, "STL", "Preview/export supported", "ASCII and binary STL triangle geometry detected. STL does not carry standard UV coordinates, material assignments, or named submeshes."));
+            else
+                results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Other, "STL", "Detected; malformed or unsupported STL", "The file is not a valid ASCII or binary STL triangle mesh supported by this build."));
+        }
+        else if (extension.Equals(".ply", StringComparison.OrdinalIgnoreCase))
+        {
+            if (PlyMeshReader.TryRead(fullPath, out _))
+                results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Mesh, "PLY", "Preview/export supported", "ASCII and binary PLY triangle geometry detected. Supported vertex UVs and face material_index groups are preserved."));
+            else
+                results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Other, "PLY", "Detected; malformed or unsupported PLY", "The file does not use a supported PLY 1.0 ASCII or binary vertex/face layout."));
         }
         else if (extension.Equals(".prm", StringComparison.OrdinalIgnoreCase) || extension.Equals(".i-p", StringComparison.OrdinalIgnoreCase))
         {
@@ -340,9 +375,12 @@ public sealed class AssetAnalyzer
         }
         else if (TextureExtensions.Contains(extension))
         {
-            results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Texture, extension.TrimStart('.').ToUpperInvariant(), "Texture found", extension.Equals(".tga", StringComparison.OrdinalIgnoreCase)
+            var description = extension.Equals(".tga", StringComparison.OrdinalIgnoreCase)
                 ? "TGA texture detected. Standard uncompressed and RLE true-color or grayscale images can be previewed; original-file export is preserved."
-                : "Texture file detected. Select it to preview when the image format is supported by WPF."));
+                : extension.Equals(".webp", StringComparison.OrdinalIgnoreCase)
+                    ? "WebP texture detected. It can be previewed through the bundled SkiaSharp decoder; original-file export is preserved."
+                    : "Texture file detected. Select it to preview when the image format is supported by WPF.";
+            results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Texture, extension.TrimStart('.').ToUpperInvariant(), "Texture found", description));
         }
         else if (DetectTextureFormat(fullPath) is { } detectedTextureFormat)
         {

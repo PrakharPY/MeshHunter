@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MeshHunter</AssemblyName>
     <RootNamespace>MeshHunter</RootNamespace>
-    <Version>0.7.0</Version>
+    <Version>0.8.0</Version>
     <ApplicationIcon>Assets\MeshHunter.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
@@ -21,5 +21,7 @@
     <PackageReference Include="CUE4Parse" Version="1.2.2" />
     <PackageReference Include="CUE4Parse-Conversion" Version="1.2.1" />
     <PackageReference Include="SharpCompress" Version="0.50.12" />
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="3.119.4" ExcludeAssets="all" PrivateAssets="all" />
   </ItemGroup>
 </Project>

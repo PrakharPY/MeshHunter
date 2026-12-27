@@ -29,6 +29,8 @@ public partial class MainWindow : Window
     private readonly AssetAnalyzer _analyzer = new();
     private readonly string _workspace = Path.Combine(Path.GetTempPath(), "MeshHunter", Guid.NewGuid().ToString("N"));
     private readonly DispatcherTimer _searchDebounceTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(180) };
+    private readonly DispatcherTimer _animationTimer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+    private readonly Stopwatch _animationClock = new();
     private CancellationTokenSource? _analysisCancellation;
     private Point _lastMousePosition;
     private bool _isOrbiting;
@@ -40,6 +42,11 @@ public partial class MainWindow : Window
     private bool _updatingPxcModels;
     private string _assetFilter = "All";
     private string _assetSearchQuery = string.Empty;
+    private ObjMesh? _previewMesh;
+    private MeshAnimationClip? _activeAnimation;
+    private MatrixTransform3D[] _nodeTransforms = [];
+    private double _animationStartTime;
+    private float _animationElapsed;
 
     public MainWindow()
     {
@@ -53,11 +60,13 @@ public partial class MainWindow : Window
             _searchDebounceTimer.Stop();
             RefreshAssetView();
         };
+        _animationTimer.Tick += AnimationTimer_Tick;
         Directory.CreateDirectory(_workspace);
         Closed += (_, _) =>
         {
             _analysisCancellation?.Cancel();
             _searchDebounceTimer.Stop();
+            StopAnimationPlayback();
             try { if (Directory.Exists(_workspace)) Directory.Delete(_workspace, true); }
             catch { /* Temporary-file cleanup is best effort. */ }
         };
@@ -189,6 +198,7 @@ public partial class MainWindow : Window
             ClearPxcModels();
             DetailsText.Clear();
             MeshVisual.Content = null;
+            ResetAnimationControls();
             TextureVisual.Source = null;
             TextureVisual.Visibility = Visibility.Collapsed;
             MeshViewport.Visibility = Visibility.Visible;
@@ -212,6 +222,7 @@ public partial class MainWindow : Window
 
         if (meshes.Length == 0)
         {
+            ResetAnimationControls();
             MeshVisual.Content = null;
             MeshViewport.Visibility = Visibility.Collapsed;
             if (selection.FirstOrDefault(asset => asset.Kind == AssetKind.Texture) is { } texture)
@@ -399,10 +410,38 @@ public partial class MainWindow : Window
 
     private void ShowMesh(ObjMesh mesh)
     {
+        StopAnimationPlayback();
+        _previewMesh = mesh;
+        _activeAnimation = null;
+        _animationElapsed = 0;
+        _nodeTransforms = [];
         TextureVisual.Source = null;
         TextureVisual.Visibility = Visibility.Collapsed;
         MeshViewport.Visibility = Visibility.Visible;
         var modelGroup = new Model3DGroup();
+        var nodeGroups = mesh.Nodes.Select(_ => new Model3DGroup()).ToArray();
+        if (nodeGroups.Length > 0)
+        {
+            var localTransforms = MeshAnimationSampler.SampleLocalTransforms(mesh, null, 0);
+            _nodeTransforms = nodeGroups.Select((_, index) =>
+                new MatrixTransform3D(ToMediaMatrix(localTransforms[index]))).ToArray();
+            for (var index = 0; index < nodeGroups.Length; index++)
+            {
+                nodeGroups[index].Transform = _nodeTransforms[index];
+                var parent = mesh.Nodes[index].ParentIndex;
+                if (parent is { } parentIndex)
+                {
+                    if (parentIndex < 0 || parentIndex >= nodeGroups.Length || parentIndex == index)
+                        throw new InvalidDataException("Mesh hierarchy contains an invalid parent node.");
+                    nodeGroups[parentIndex].Children.Add(nodeGroups[index]);
+                }
+                else if (mesh.SceneRoots.Count == 0 || mesh.SceneRoots.Contains(index))
+                {
+                    modelGroup.Children.Add(nodeGroups[index]);
+                }
+            }
+        }
+
         foreach (var group in mesh.GetEffectiveGroups())
         {
             if (group.FirstIndex < 0 ||
@@ -440,11 +479,22 @@ public partial class MainWindow : Window
             brush.Freeze();
             var material = new DiffuseMaterial(brush);
             material.Freeze();
-            modelGroup.Children.Add(new GeometryModel3D(geometry, material) { BackMaterial = material });
+            var geometryModel = new GeometryModel3D(geometry, material) { BackMaterial = material };
+            if (group.NodeIndex is { } nodeIndex)
+            {
+                if (nodeIndex < 0 || nodeIndex >= nodeGroups.Length)
+                    throw new InvalidDataException("Mesh group references a node outside its hierarchy.");
+                nodeGroups[nodeIndex].Children.Add(geometryModel);
+            }
+            else
+            {
+                modelGroup.Children.Add(geometryModel);
+            }
         }
         if (modelGroup.Children.Count == 0)
             throw new InvalidDataException("Mesh contains no renderable groups.");
-        modelGroup.Freeze();
+        if (nodeGroups.Length == 0)
+            modelGroup.Freeze();
         MeshVisual.Content = modelGroup;
 
         var bounds = modelGroup.Bounds;
@@ -454,7 +504,120 @@ public partial class MainWindow : Window
         _orbitYaw = 0.7;
         _orbitPitch = 0.45;
         UpdateCamera();
+        ConfigureAnimationControls(mesh);
     }
+
+    private void ConfigureAnimationControls(ObjMesh mesh)
+    {
+        AnimationClipSelector.ItemsSource = null;
+        _activeAnimation = null;
+        AnimationControls.Visibility = mesh.Animations.Count > 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        if (mesh.Animations.Count == 0)
+        {
+            AnimationTimeSlider.Maximum = 1;
+            AnimationTimeSlider.Value = 0;
+            AnimationTimeText.Text = "0.00 s";
+            AnimationPlayButton.Content = "Play";
+            return;
+        }
+
+        AnimationClipSelector.ItemsSource = mesh.Animations;
+        AnimationClipSelector.SelectedIndex = 0;
+    }
+
+    private void ResetAnimationControls()
+    {
+        StopAnimationPlayback();
+        _previewMesh = null;
+        _activeAnimation = null;
+        _nodeTransforms = [];
+        AnimationClipSelector.ItemsSource = null;
+        AnimationControls.Visibility = Visibility.Collapsed;
+        AnimationTimeSlider.Minimum = 0;
+        AnimationTimeSlider.Maximum = 1;
+        AnimationTimeSlider.Value = 0;
+        AnimationTimeText.Text = "0.00 s";
+        AnimationPlayButton.Content = "Play";
+    }
+
+    private void AnimationClipSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (AnimationClipSelector.SelectedItem is not MeshAnimationClip clip)
+            return;
+        StopAnimationPlayback();
+        _activeAnimation = clip;
+        _animationElapsed = 0;
+        AnimationTimeSlider.Minimum = 0;
+        AnimationTimeSlider.Maximum = Math.Max(clip.Duration, 0);
+        AnimationTimeSlider.Value = 0;
+        AnimationPlayButton.IsEnabled = clip.Duration > 0;
+        AnimationPlayButton.Content = "Play";
+        AnimationTimeText.Text = $"0.00 / {clip.Duration:0.00} s";
+        ApplyAnimationAt(0);
+    }
+
+    private void AnimationTimeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_activeAnimation is null || _previewMesh is null)
+            return;
+        _animationElapsed = (float)AnimationTimeSlider.Value;
+        AnimationTimeText.Text = $"{_animationElapsed:0.00} / {_activeAnimation.Duration:0.00} s";
+        ApplyAnimationAt(_animationElapsed);
+    }
+
+    private void AnimationPlayButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeAnimation is not { Duration: > 0 } clip)
+            return;
+        if (_animationTimer.IsEnabled)
+        {
+            StopAnimationPlayback();
+            return;
+        }
+
+        _animationStartTime = _animationElapsed;
+        _animationClock.Restart();
+        _animationTimer.Start();
+        AnimationPlayButton.Content = "Pause";
+    }
+
+    private void AnimationTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_activeAnimation is not { Duration: > 0 } clip)
+        {
+            StopAnimationPlayback();
+            return;
+        }
+
+        var duration = clip.Duration;
+        var time = (_animationStartTime + _animationClock.Elapsed.TotalSeconds) % duration;
+        AnimationTimeSlider.Value = time;
+    }
+
+    private void StopAnimationPlayback()
+    {
+        _animationTimer.Stop();
+        _animationClock.Stop();
+        AnimationPlayButton.Content = "Play";
+    }
+
+    private void ApplyAnimationAt(float time)
+    {
+        if (_previewMesh is null || _activeAnimation is null ||
+            _nodeTransforms.Length != _previewMesh.Nodes.Count)
+            return;
+        var localTransforms = MeshAnimationSampler.SampleLocalTransforms(_previewMesh, _activeAnimation, time);
+        for (var index = 0; index < localTransforms.Length; index++)
+            _nodeTransforms[index].Matrix = ToMediaMatrix(localTransforms[index]);
+    }
+
+    private static Matrix3D ToMediaMatrix(System.Numerics.Matrix4x4 matrix) => new(
+        matrix.M11, matrix.M12, matrix.M13, matrix.M14,
+        matrix.M21, matrix.M22, matrix.M23, matrix.M24,
+        matrix.M31, matrix.M32, matrix.M33, matrix.M34,
+        matrix.M41, matrix.M42, matrix.M43, matrix.M44);
 
     private static byte ToColorByte(double component)
     {
@@ -470,6 +633,19 @@ public partial class MainWindow : Window
         if (Path.GetExtension(path).Equals(".tga", StringComparison.OrdinalIgnoreCase))
         {
             var decoded = TgaTextureReader.Read(path);
+            bitmap = BitmapSource.Create(
+                decoded.Width,
+                decoded.Height,
+                96,
+                96,
+                PixelFormats.Bgra32,
+                null,
+                decoded.BgraPixels,
+                decoded.Width * 4);
+        }
+        else if (Path.GetExtension(path).Equals(".webp", StringComparison.OrdinalIgnoreCase))
+        {
+            var decoded = WebpTextureReader.Read(path);
             bitmap = BitmapSource.Create(
                 decoded.Width,
                 decoded.Height,
@@ -571,9 +747,17 @@ public partial class MainWindow : Window
                 ? dialog.FileName
                 : Path.ChangeExtension(dialog.FileName, extension);
             var mesh = GetSelectedMesh(asset);
-            ExportMesh(mesh, outputPath);
+            var dropsAnimation = mesh.Animations.Count > 0 &&
+                                 Path.GetExtension(outputPath).Equals(".obj", StringComparison.OrdinalIgnoreCase);
+            ExportMesh(
+                Path.GetExtension(outputPath).Equals(".obj", StringComparison.OrdinalIgnoreCase) && mesh.Nodes.Count > 0
+                    ? MeshAnimationSampler.BakeRestPose(mesh)
+                    : mesh,
+                outputPath);
             StatusText.Text = $"Exported {outputPath}";
-            ActivityText.Text = $"Exported {asset.Name} to {outputPath}";
+            ActivityText.Text = dropsAnimation
+                ? $"Exported a static OBJ for {asset.Name}; OBJ does not preserve animation. Export as glTF or GLB to retain its clips."
+                : $"Exported {asset.Name} to {outputPath}";
         }
         catch (Exception ex)
         {
@@ -609,15 +793,24 @@ public partial class MainWindow : Window
         try
         {
             var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var omittedAnimations = false;
             foreach (var asset in selected)
             {
                 var outputName = GetUniqueMeshFileName(Path.GetFileNameWithoutExtension(asset.Name), extension, dialog.SelectedPath, usedNames);
                 var outputPath = Path.Combine(dialog.SelectedPath, outputName);
-                ExportMesh(MeshFormatReader.Read(asset.Path), outputPath);
+                var mesh = MeshFormatReader.Read(asset.Path);
+                omittedAnimations |= extension == ".obj" && mesh.Animations.Count > 0;
+                ExportMesh(
+                    extension == ".obj" && mesh.Nodes.Count > 0
+                        ? MeshAnimationSampler.BakeRestPose(mesh)
+                        : mesh,
+                    outputPath);
             }
 
             StatusText.Text = $"Exported {selected.Length} mesh(es) as {extension}.";
-            ActivityText.Text = $"Exported {selected.Length} selected mesh(es) as {extension} to {dialog.SelectedPath}";
+            ActivityText.Text = omittedAnimations
+                ? $"Exported {selected.Length} mesh(es) as OBJ to {dialog.SelectedPath}; OBJ does not preserve animation. Export as glTF or GLB to retain clips."
+                : $"Exported {selected.Length} selected mesh(es) as {extension} to {dialog.SelectedPath}";
         }
         catch (Exception ex)
         {

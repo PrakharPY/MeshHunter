@@ -104,6 +104,20 @@
               <ModelVisual3D x:Name="MeshVisual" />
             </Viewport3D>
             <Image x:Name="TextureVisual" Stretch="Uniform" Margin="12" Visibility="Collapsed" />
+            <Border x:Name="AnimationControls" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                    Margin="12" Padding="8" Background="#EE181B21" BorderBrush="#FF3A414D"
+                    BorderThickness="1" CornerRadius="4" Visibility="Collapsed">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <ComboBox x:Name="AnimationClipSelector" Width="180" Margin="0,0,8,0"
+                          DisplayMemberPath="Name" SelectionChanged="AnimationClipSelector_SelectionChanged" />
+                <Button x:Name="AnimationPlayButton" Content="Play" Click="AnimationPlayButton_Click"
+                        Padding="10,4" Margin="0,0,8,0" />
+                <Slider x:Name="AnimationTimeSlider" Width="240" Minimum="0" Maximum="1"
+                        ValueChanged="AnimationTimeSlider_ValueChanged" />
+                <TextBlock x:Name="AnimationTimeText" Width="72" Margin="8,0,0,0"
+                           VerticalAlignment="Center" Foreground="#FFCFD5DF" Text="0.00 s" />
+              </StackPanel>
+            </Border>
           </Grid>
         </Border>
         <Border Grid.Row="1" Background="{StaticResource PanelBrush}" BorderBrush="#FF343A45" BorderThickness="1" Padding="12" Margin="0,10,0,0">

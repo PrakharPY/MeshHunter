@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace MeshHunter.Models;
 
 public sealed class ObjMesh
@@ -7,6 +9,9 @@ public sealed class ObjMesh
     public List<int> Triangles { get; } = new();
     public List<MeshGroup> Groups { get; } = new();
     public List<MeshMaterial> Materials { get; } = new();
+    public List<MeshNode> Nodes { get; } = new();
+    public List<int> SceneRoots { get; } = new();
+    public List<MeshAnimationClip> Animations { get; } = new();
 
     public IReadOnlyList<MeshGroup> GetEffectiveGroups() =>
         Groups.Count > 0
@@ -66,8 +71,31 @@ public sealed class ObjMesh
         }
 
         var hasTextureCoordinates = TextureCoordinates.Count > 0 || source.TextureCoordinates.Count > 0;
+        var nodeOffset = Nodes.Count;
         if (hasTextureCoordinates && TextureCoordinates.Count == 0 && vertexOffset > 0)
             TextureCoordinates.AddRange(Enumerable.Repeat<(double U, double V)?>(null, vertexOffset));
+
+        foreach (var node in source.Nodes)
+        {
+            Nodes.Add(node with
+            {
+                ParentIndex = node.ParentIndex is { } parent ? checked(parent + nodeOffset) : null
+            });
+        }
+        foreach (var root in source.SceneRoots)
+            SceneRoots.Add(checked(root + nodeOffset));
+        foreach (var clip in source.Animations)
+        {
+            Animations.Add(clip with
+            {
+                Channels = clip.Channels
+                    .Select(channel => channel with
+                    {
+                        NodeIndex = checked(channel.NodeIndex + nodeOffset)
+                    })
+                    .ToArray()
+            });
+        }
 
         Vertices.AddRange(source.Vertices);
         if (hasTextureCoordinates)
@@ -119,7 +147,10 @@ public sealed class ObjMesh
             {
                 ObjectName = objectName ?? group.ObjectName,
                 MaterialName = targetMaterialName,
-                FirstIndex = firstIndex
+                FirstIndex = firstIndex,
+                NodeIndex = group.NodeIndex is { } groupNode
+                    ? checked(groupNode + nodeOffset)
+                    : null
             });
         }
 
@@ -141,7 +172,47 @@ public sealed record MeshGroup(
     string Name,
     string MaterialName,
     int FirstIndex,
-    int IndexCount);
+    int IndexCount,
+    int? NodeIndex = null);
+
+public sealed record MeshNode(
+    string Name,
+    int? ParentIndex,
+    Vector3 Translation,
+    Quaternion Rotation,
+    Vector3 Scale,
+    Matrix4x4? Matrix = null);
+
+public enum AnimationTargetPath
+{
+    Translation,
+    Rotation,
+    Scale
+}
+
+public enum AnimationInterpolation
+{
+    Linear,
+    Step,
+    CubicSpline
+}
+
+public sealed record MeshAnimationKeyframe(
+    float Time,
+    Vector4 Value,
+    Vector4 InTangent,
+    Vector4 OutTangent);
+
+public sealed record MeshAnimationChannel(
+    int NodeIndex,
+    AnimationTargetPath Path,
+    AnimationInterpolation Interpolation,
+    IReadOnlyList<MeshAnimationKeyframe> Keyframes);
+
+public sealed record MeshAnimationClip(
+    string Name,
+    float Duration,
+    IReadOnlyList<MeshAnimationChannel> Channels);
 
 public sealed record MeshMaterial(string Name)
 {
