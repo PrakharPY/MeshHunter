@@ -56,7 +56,8 @@ public sealed class AssetAnalyzer
                 $"Extracted {unitySummary.ExtractedCount} of {unitySummary.EntryCount} bundle entries for scanning."));
             GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress);
         }
-        else if (UnitySerializedAssetReader.TryExtract(fullPath, gameExtractRoot, out var serializedSummary))
+        else if (!UnrealAssetExtractor.IsCandidatePath(fullPath) &&
+                 UnitySerializedAssetReader.TryExtract(fullPath, gameExtractRoot, out var serializedSummary))
         {
             var description =
                 $"Unity serialized file v{serializedSummary.SerializedFileVersion}, engine {serializedSummary.EngineVersion}; " +
@@ -76,6 +77,36 @@ public sealed class AssetAnalyzer
                     : "Unity serialized assets found",
                 description));
             GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress);
+        }
+        else if (depth < 3 &&
+                 UnrealAssetExtractor.TryExtract(fullPath, gameExtractRoot, out var unrealSummary))
+        {
+            var extractedCount = unrealSummary.MeshCount + unrealSummary.TextureCount;
+            var hasFailure = unrealSummary.Error is not null;
+            var status = extractedCount > 0
+                ? "Unreal assets extracted"
+                : hasFailure
+                    ? "Unreal package contents unavailable"
+                    : "Unreal package parsed; no supported mesh or texture exports";
+            var details =
+                $"CUE4Parse library version table: UE4.0–UE5.6; this file has not been validated against a real game sample. " +
+                $"Found {unrealSummary.PackageCount} mounted package(s), extracted {unrealSummary.MeshCount} mesh(es) and " +
+                $"{unrealSummary.TextureCount} texture(s), skipped {unrealSummary.SkippedCount} unsupported or invalid export(s).";
+            if (Path.GetExtension(fullPath).Equals(".umap", StringComparison.OrdinalIgnoreCase))
+                details += " A .umap is a scene/object-reference package, not a mesh file; external referenced packages are not resolved from this map alone.";
+            if (hasFailure)
+                details += $" {unrealSummary.Error}";
+
+            results.Add(new(
+                Path.GetFileName(fullPath),
+                fullPath,
+                extractedCount > 0 ? AssetKind.Archive : AssetKind.Other,
+                $"{unrealSummary.Format} (CUE4Parse)",
+                status,
+                details));
+            MarkUnrealPackagesVisited(fullPath, visited);
+            if (extractedCount > 0)
+                GatherExtractedFiles(gameExtractRoot, results, workspace, visited, depth, progress);
         }
         else if (IsUnitySplitAsset(fullPath, out var splitBasePath))
         {
@@ -275,6 +306,17 @@ public sealed class AssetAnalyzer
             else
                 results.Add(new(Path.GetFileName(fullPath), fullPath, AssetKind.Other, "OBJ (unparsed)", "Detected; importer not installed", "The file is not a valid Wavefront OBJ mesh supported by this build."));
         }
+        else if (extension.Equals(".glb", StringComparison.OrdinalIgnoreCase) &&
+                 GltfMeshReader.TryRead(fullPath, out _))
+        {
+            results.Add(new(
+                Path.GetFileName(fullPath),
+                fullPath,
+                AssetKind.Mesh,
+                "glTF 2.0 binary",
+                "Preview/export supported",
+                "Binary glTF triangle mesh detected. Preview and OBJ/GLB export preserve mesh groups, material names, and available UV coordinates."));
+        }
         else if (extension.Equals(".prm", StringComparison.OrdinalIgnoreCase) || extension.Equals(".i-p", StringComparison.OrdinalIgnoreCase))
         {
             var format = extension.Equals(".prm", StringComparison.OrdinalIgnoreCase) ? "Re-Volt PRM" : "Re-Volt intermediate PRM";
@@ -318,6 +360,19 @@ public sealed class AssetAnalyzer
     {
         foreach (var file in Directory.EnumerateFiles(extractRoot, "*", SearchOption.AllDirectories))
             GatherFiles(file, results, workspace, visited, depth + 1, progress);
+    }
+
+    private static void MarkUnrealPackagesVisited(string path, HashSet<string> visited)
+    {
+        var root = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (root is null || !Directory.Exists(root))
+            return;
+
+        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        {
+            if (UnrealAssetExtractor.IsCandidatePath(file))
+                visited.Add(Path.GetFullPath(file));
+        }
     }
 
     private static void ExtractZip(string archivePath, string destination, List<AssetEntry> results, string workspace, HashSet<string> visited, int depth, Action<string>? progress)

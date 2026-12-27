@@ -110,7 +110,7 @@ public partial class MainWindow : Window
             ActivityText.Text = "Loading discovered assets…";
             _assets.Clear();
             foreach (var asset in results) _assets.Add(asset);
-            DetailsText.Text = $"Analysis complete. Found {_assets.Count} recognized asset(s): {_assets.Count(a => a.Kind == AssetKind.Mesh)} mesh(es), {_assets.Count(a => a.Kind == AssetKind.Texture)} texture(s), {_assets.Count(a => a.Kind == AssetKind.Other)} unsupported model file(s).";
+            DetailsText.Text = $"Analysis complete. Found {_assets.Count} recognized asset(s): {_assets.Count(a => a.Kind == AssetKind.Mesh)} mesh(es), {_assets.Count(a => a.Kind == AssetKind.Texture)} texture(s), {_assets.Count(a => a.Kind == AssetKind.Other)} other or unavailable asset(s).";
             StatusText.Text = $"Analysis complete — {_assets.Count} asset(s) found.";
             ActivityText.Text = $"Loaded {_assets.Count} asset(s).";
         }

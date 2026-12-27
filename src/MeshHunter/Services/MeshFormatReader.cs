@@ -16,6 +16,8 @@ public static class MeshFormatReader
                 return RevoltPrmReader.Read(path, intermediate: true);
             case ".piff":
                 return PiffMeshReader.Read(path);
+            case ".glb":
+                return GltfMeshReader.Read(path);
         }
 
         if (Path.GetExtension(path).Equals(".obj", StringComparison.OrdinalIgnoreCase) &&

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
+using CUE4Parse.UE4.Versions;
 using MeshHunter.Models;
 using MeshHunter.Services;
 using Xunit;
@@ -9,6 +10,72 @@ namespace MeshHunter.Tests;
 
 public sealed class GameFormatReaderTests
 {
+    [Fact]
+    public void ReadsBinaryGltfMeshesAndPreservesGroupsMaterialsAndUvs()
+    {
+        using var temp = new TemporaryDirectory();
+        var path = Path.Combine(temp.Path, "grouped.glb");
+        var source = new ObjMesh();
+        source.Vertices.AddRange([(0d, 0d, 0d), (1d, 0d, 0d), (1d, 1d, 0d), (0d, 1d, 0d)]);
+        source.TextureCoordinates.AddRange(new (double U, double V)?[]
+        {
+            (0, 0), (1, 0), (1, 1), (0, 1)
+        });
+        source.Triangles.AddRange([0, 1, 2, 0, 2, 3]);
+        source.Groups.Add(new("vehicle", "body", "paint", 0, 3));
+        source.Groups.Add(new("vehicle", "glass", "glass", 3, 3));
+        source.Materials.Add(new MeshMaterial("paint")
+        {
+            BaseColorFactor = (0.25, 0.5, 0.75, 1),
+            RoughnessFactor = 0.4
+        });
+        source.Materials.Add(new MeshMaterial("glass"));
+
+        new GltfExporter().Export(source, path);
+
+        var mesh = MeshFormatReader.Read(path);
+
+        Assert.Equal(6, mesh.Triangles.Count);
+        Assert.Equal(new[] { "paint", "glass" }, mesh.Groups.Select(group => group.MaterialName));
+        Assert.Equal(new[] { "paint", "glass" }, mesh.Materials.Select(material => material.Name));
+        Assert.Equal(6, mesh.TextureCoordinates.Count);
+        Assert.Contains(mesh.TextureCoordinates, uv => uv == (1d, 1d));
+        Assert.Equal(0.25, mesh.GetMaterial("paint").BaseColorFactor.R, 5);
+        Assert.Equal(0.4, mesh.GetMaterial("paint").RoughnessFactor, 5);
+        Assert.Contains(
+            new AssetAnalyzer().Analyze([path], temp.Path),
+            asset => asset.Kind == AssetKind.Mesh && asset.Format == "glTF 2.0 binary");
+    }
+
+    [Fact]
+    public void RejectsMalformedGlbWithoutReadingOutOfBoundsData()
+    {
+        using var temp = new TemporaryDirectory();
+        var path = Path.Combine(temp.Path, "truncated.glb");
+        File.WriteAllBytes(path, [0x67, 0x6C, 0x54, 0x46, 2, 0, 0, 0, 64, 0, 0, 0]);
+
+        Assert.False(GltfMeshReader.TryRead(path, out _));
+        Assert.Throws<InvalidDataException>(() => GltfMeshReader.Read(path));
+    }
+
+    [Fact]
+    public void UsesCUE4ParseVersionTableCeilingAndReportsInvalidUnrealPackages()
+    {
+        using var temp = new TemporaryDirectory();
+        var path = Path.Combine(temp.Path, "broken.pak");
+        File.WriteAllText(Path.Combine(temp.Path, "Fixture.uproject"), "{}");
+        File.WriteAllBytes(path, new byte[32]);
+
+        var results = new AssetAnalyzer().Analyze([path], temp.Path);
+        var asset = Assert.Single(results);
+
+        Assert.Equal(EGame.GAME_UE5_6, UnrealAssetExtractor.MaxSupportedEngineVersion);
+        Assert.Equal(AssetKind.Other, asset.Kind);
+        Assert.Contains("CUE4Parse library version table: UE4.0–UE5.6", asset.Description);
+        Assert.Contains("not been validated against a real game sample", asset.Description);
+        Assert.DoesNotContain(results, item => item.Kind == AssetKind.Mesh);
+    }
+
     [Fact]
     public void AnalyzesFolderContainingUnityAssetWithoutTypeTreesWhenNoFilesAreExtracted()
     {
